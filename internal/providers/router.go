@@ -402,30 +402,31 @@ type resolvedRoute struct {
 	provider     core.Provider
 	selector     core.ModelSelector
 	providerType string
+	info         *ModelInfo
 }
 
-// lookupRoute fetches the provider and provider type for an already-resolved
-// selector, taking the registry lock once when the lookup supports it.
-func (r *Router) lookupRoute(selector core.ModelSelector) (core.Provider, string) {
+// lookupRoute fetches the provider, provider type, and ModelInfo for an
+// already-resolved selector without taking a lock when backed by a snapshot.
+func (r *Router) lookupRoute(selector core.ModelSelector) (core.Provider, string, *ModelInfo) {
 	if info, ok := r.selectorModel(selector); ok {
 		if info == nil || info.Provider == nil {
-			return nil, ""
+			return nil, "", nil
 		}
-		return info.Provider, info.ProviderType
+		return info.Provider, info.ProviderType, info
 	}
 	model := selector.QualifiedModel()
 	if r.caps.modelInfo != nil {
 		info := r.caps.modelInfo.GetModel(model)
 		if info == nil || info.Provider == nil {
-			return nil, ""
+			return nil, "", nil
 		}
-		return info.Provider, info.ProviderType
+		return info.Provider, info.ProviderType, info
 	}
 	p := r.lookup.GetProvider(model)
 	if p == nil {
-		return nil, ""
+		return nil, "", nil
 	}
-	return p, r.lookup.GetProviderType(model)
+	return p, r.lookup.GetProviderType(model), nil
 }
 
 // resolveProvider validates readiness, parses the model selector, and finds the target provider.
@@ -448,7 +449,7 @@ func (r *Router) resolveProvider(ctx context.Context, model, providerHint string
 		}
 	}
 
-	p, providerType := r.lookupRoute(selector)
+	p, providerType, info := r.lookupRoute(selector)
 	if p == nil && !refreshed {
 		var refreshErr error
 		refreshed, refreshErr = r.refreshProviderModelsForRequest(ctx, requested)
@@ -460,13 +461,13 @@ func (r *Router) resolveProvider(ctx context.Context, model, providerHint string
 			if err != nil {
 				return resolvedRoute{}, err
 			}
-			p, providerType = r.lookupRoute(selector)
+			p, providerType, info = r.lookupRoute(selector)
 		}
 	}
 	if p == nil {
 		return resolvedRoute{}, core.NewNotFoundError("model not found: " + selector.QualifiedModel())
 	}
-	return resolvedRoute{provider: p, selector: selector, providerType: providerType}, nil
+	return resolvedRoute{provider: p, selector: selector, providerType: providerType, info: info}, nil
 }
 
 func (r *Router) refreshProviderModelsForRequest(ctx context.Context, requested core.RequestedModelSelector) (bool, error) {

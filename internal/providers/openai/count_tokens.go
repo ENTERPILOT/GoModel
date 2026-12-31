@@ -28,7 +28,7 @@ func (p *Provider) CountChatTokens(ctx context.Context, req *core.ChatRequest) (
 	counted := *req
 	counted.ExtraFields = req.ExtraFields.Without("stop")
 	countedReq := &counted
-	_, viaResponses := responsesRoute(countedReq)
+	_, viaResponses := responsesRouteWithContext(ctx, countedReq)
 	if !viaResponses {
 		adapted, err := p.adaptedChatRequest(ctx, countedReq)
 		if err != nil {
@@ -36,7 +36,7 @@ func (p *Provider) CountChatTokens(ctx context.Context, req *core.ChatRequest) (
 		}
 		countedReq = adapted
 	}
-	responsesReq, err := chatToResponsesRequest(countedReq)
+	responsesReq, err := chatToResponsesRequestWithContext(ctx, countedReq)
 	if err != nil {
 		return 0, core.ErrMessagesTokenCountUnsupported
 	}
@@ -48,7 +48,8 @@ func (p *Provider) CountChatTokens(ctx context.Context, req *core.ChatRequest) (
 		return 0, err
 	}
 	count := resp.InputTokens
-	if !viaResponses && len(countedReq.Tools) > 0 && isGPT5PlusModel(countedReq.Model) {
+	traits := core.ResolveModelTraits(ctx, "openai", countedReq.Model)
+	if !viaResponses && len(countedReq.Tools) > 0 && traits.Family == "gpt" && traits.Has(core.TraitUsesMaxCompletionTokens) {
 		count += chatToolPreambleTokens
 	}
 	return count, nil

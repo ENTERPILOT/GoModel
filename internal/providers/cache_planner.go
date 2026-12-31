@@ -56,11 +56,21 @@ func newCachePlanner() *cachePlanner {
 }
 
 func (p *cachePlanner) planChat(req *core.ChatRequest, providerType string, selector core.ModelSelector) *core.ChatRequest {
+	return p.planChatWithInfo(req, providerType, selector, nil)
+}
+
+func (p *cachePlanner) planChatWithInfo(req *core.ChatRequest, providerType string, selector core.ModelSelector, info *ModelInfo) *core.ChatRequest {
 	profile := promptCacheProfileFor(providerType)
 	if p == nil || !p.enabled || req == nil || len(req.Messages) < 2 || profile.mode == promptCacheUnsupported {
 		return req
 	}
-	minimum := providerCacheMinimum(profile, selector.Model)
+	if info != nil && info.Model.Metadata != nil {
+		if supported, explicit := info.Model.Metadata.Capabilities["prompt_caching"]; explicit && !supported {
+			return req
+		}
+	}
+	traits := resolveCacheTraits(providerType, selector.Model, info)
+	minimum := providerCacheMinimumFromTraits(profile, traits)
 	if tokens, conclusive := estimateSimpleChatPrefixTokens(req); conclusive && tokens < minimum {
 		return req
 	}
@@ -81,7 +91,7 @@ func (p *cachePlanner) planChat(req *core.ChatRequest, providerType string, sele
 		planned.ExtraFields = mergeCacheExtras(planned.ExtraFields, map[string]json.RawMessage{
 			"prompt_cache_key": jsonString(key),
 		})
-		if supportsExplicitOpenAICache(selector.Model) {
+		if traits.Has(core.TraitExplicitPromptCache) {
 			if markOpenAIChatBreakpoint(&planned.Messages) {
 				planned.ExtraFields = mergeCacheExtras(planned.ExtraFields, map[string]json.RawMessage{
 					"prompt_cache_options": json.RawMessage(`{"mode":"explicit"}`),
@@ -101,6 +111,10 @@ func (p *cachePlanner) planChat(req *core.ChatRequest, providerType string, sele
 }
 
 func (p *cachePlanner) planResponses(req *core.ResponsesRequest, providerType string, selector core.ModelSelector) *core.ResponsesRequest {
+	return p.planResponsesWithInfo(req, providerType, selector, nil)
+}
+
+func (p *cachePlanner) planResponsesWithInfo(req *core.ResponsesRequest, providerType string, selector core.ModelSelector, info *ModelInfo) *core.ResponsesRequest {
 	profile := promptCacheProfileFor(providerType)
 	if p == nil || !p.enabled || req == nil {
 		return req
@@ -110,13 +124,19 @@ func (p *cachePlanner) planResponses(req *core.ResponsesRequest, providerType st
 	if profile.mode != promptCacheOpenAI && profile.mode != promptCacheAnthropic {
 		return req
 	}
+	if info != nil && info.Model.Metadata != nil {
+		if supported, explicit := info.Model.Metadata.Capabilities["prompt_caching"]; explicit && !supported {
+			return req
+		}
+	}
 	items, ok := req.Input.([]core.ResponsesInputElement)
 	if !ok || len(items) < 2 || hasResponsesCacheDirective(req, items[:len(items)-1]) {
 		return req
 	}
+	traits := resolveCacheTraits(providerType, selector.Model, info)
 	digest := newPrefixDigest(providerType, selector, req.User)
 	digest.writeResponsesPrefix(req.Instructions, req.Tools, items[:len(items)-1])
-	if digest.err != nil || digest.tokens() < providerCacheMinimum(profile, selector.Model) {
+	if digest.err != nil || digest.tokens() < providerCacheMinimumFromTraits(profile, traits) {
 		return req
 	}
 	planned := cloneResponsesRequest(req, items)
@@ -126,7 +146,7 @@ func (p *cachePlanner) planResponses(req *core.ResponsesRequest, providerType st
 		planned.ExtraFields = mergeCacheExtras(planned.ExtraFields, map[string]json.RawMessage{
 			"prompt_cache_key": jsonString(key),
 		})
-		if supportsExplicitOpenAICache(selector.Model) && markOpenAIResponsesBreakpoint(planned) {
+		if traits.Has(core.TraitExplicitPromptCache) && markOpenAIResponsesBreakpoint(planned) {
 			planned.ExtraFields = mergeCacheExtras(planned.ExtraFields, map[string]json.RawMessage{
 				"prompt_cache_options": json.RawMessage(`{"mode":"explicit"}`),
 			})
@@ -505,47 +525,42 @@ func (d *prefixDigest) key() string {
 	return "gomodel-" + hex.EncodeToString(d.hash.Sum(nil)[:16])
 }
 
-// cacheModelSeparators folds the separators model names vary on, so the
-// family checks below match "gpt-5.6", "gpt_5_6" and "GPT-5-6" alike. It is
-// built once: providerCacheMinimum runs twice per planned request.
-var cacheModelSeparators = strings.NewReplacer(".", "-", "_", "-")
+func resolveCacheTraits(providerType, model string, info *ModelInfo) core.ModelRuntimeTraits {
+	if info != nil {
+		return info.Traits
+	}
+	return core.CompileModelRuntimeTraits(providerType, model, nil)
+}
 
 func providerCacheMinimum(profile promptCacheProfile, model string) int {
-	model = cacheModelSeparators.Replace(strings.ToLower(model))
+	var pType string
+	switch profile.mode {
+	case promptCacheOpenAI:
+		pType = "openai"
+	case promptCacheAnthropic:
+		pType = "anthropic"
+	case promptCacheGemini:
+		pType = "gemini"
+	case promptCacheBedrock:
+		pType = "bedrock"
+	}
+	return providerCacheMinimumFromTraits(profile, core.CompileModelRuntimeTraits(pType, model, nil))
+}
+
+func providerCacheMinimumFromTraits(profile promptCacheProfile, traits core.ModelRuntimeTraits) int {
+	if profile.mode == promptCacheUnsupported {
+		return int(^uint(0) >> 1)
+	}
+	if traits.PromptCacheMinTokens > 0 {
+		return int(traits.PromptCacheMinTokens)
+	}
 	switch profile.mode {
 	case promptCacheOpenAI:
 		return 1024
 	case promptCacheAnthropic:
-		if strings.Contains(model, "fable-5") || strings.Contains(model, "mythos-5") {
-			return 512
-		}
-		if strings.Contains(model, "mythos-preview") || strings.Contains(model, "opus-4-7") {
-			return 2048
-		}
-		if strings.Contains(model, "haiku-4-5") || strings.Contains(model, "opus-4-5") || strings.Contains(model, "opus-4-6") {
-			return 4096
-		}
-		if strings.Contains(model, "haiku") {
-			return 2048
-		}
 		return 1024
 	case promptCacheGemini:
 		return 4096
-	case promptCacheBedrock:
-		if strings.Contains(model, "nova") {
-			return 1536
-		}
-		if strings.Contains(model, "claude") {
-			// AWS documents a Bedrock-specific 4096-token checkpoint minimum
-			// for these models, including Sonnet 4.5; the direct Anthropic API
-			// minimum can differ for the same model family.
-			if strings.Contains(model, "haiku-4-5") || strings.Contains(model, "sonnet-4-5") ||
-				strings.Contains(model, "opus-4-5") || strings.Contains(model, "opus-4-6") {
-				return 4096
-			}
-			return 1024
-		}
-		return int(^uint(0) >> 1)
 	default:
 		return int(^uint(0) >> 1)
 	}
@@ -574,11 +589,6 @@ func promptCacheProfileFor(providerType string) promptCacheProfile {
 
 func normalizedProviderType(providerType string) string {
 	return strings.ToLower(strings.TrimSpace(providerType))
-}
-
-func supportsExplicitOpenAICache(model string) bool {
-	model = strings.ToLower(strings.TrimSpace(model))
-	return strings.Contains(model, "gpt-5.6")
 }
 
 func jsonString(value string) json.RawMessage {

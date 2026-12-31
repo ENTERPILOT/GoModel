@@ -87,10 +87,10 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 
 func newProvider(endpoint endpointConfig, cfg providers.ProviderConfig, opts providers.ProviderOptions, client *http.Client) *Provider {
 	return &Provider{compatible: openai.NewCompatibleProvider(cfg.APIKey, opts, openai.CompatibleProviderConfig{
-		ProviderName:   providerName,
-		BaseURL:        endpoint.baseURL,
-		HTTPClient:     client,
-		RequestMutator: requestRouter(endpoint.mode),
+		ProviderName:          providerName,
+		BaseURL:               endpoint.baseURL,
+		HTTPClient:            client,
+		RequestMutatorContext: requestRouter(endpoint.mode),
 	})}
 }
 

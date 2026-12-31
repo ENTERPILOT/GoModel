@@ -48,7 +48,10 @@ func MetadataSources(effective, provider, catalog, config *core.ModelMetadata) m
 
 	pick("display_name", effective.DisplayName != "", func(m *core.ModelMetadata) bool { return m.DisplayName != "" })
 	pick("description", effective.Description != "", func(m *core.ModelMetadata) bool { return m.Description != "" })
+	pick("owned_by", effective.OwnedBy != "", func(m *core.ModelMetadata) bool { return m.OwnedBy != "" })
 	pick("family", effective.Family != "", func(m *core.ModelMetadata) bool { return m.Family != "" })
+	pick("endpoints", len(effective.Endpoints) > 0, func(m *core.ModelMetadata) bool { return len(m.Endpoints) > 0 })
+	pick("behavior", effective.Behavior != nil, func(m *core.ModelMetadata) bool { return m.Behavior != nil })
 	pick("tags", len(effective.Tags) > 0, func(m *core.ModelMetadata) bool { return len(m.Tags) > 0 })
 	pick("context_window", effective.ContextWindow != nil, func(m *core.ModelMetadata) bool { return m.ContextWindow != nil })
 	pick("max_output_tokens", effective.MaxOutputTokens != nil, func(m *core.ModelMetadata) bool { return m.MaxOutputTokens != nil })

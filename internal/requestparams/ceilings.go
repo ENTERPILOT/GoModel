@@ -20,6 +20,9 @@ import (
 type Ceilings struct {
 	// ReasoningEffort is the highest level of ReasoningEffortLevels allowed.
 	ReasoningEffort string
+	// CapDefaultReasoningEffort enforces ReasoningEffort when the client omits
+	// reasoning on models that think by default.
+	CapDefaultReasoningEffort bool
 	// OutputTokens is the highest output token limit allowed, in any of the
 	// token-limit spellings.
 	OutputTokens int
@@ -48,6 +51,9 @@ func (c Ceilings) IsZero() bool {
 func (c Ceilings) Tighten(other Ceilings) Ceilings {
 	if other.ReasoningEffort != "" && (c.ReasoningEffort == "" || EffortRank(other.ReasoningEffort) < EffortRank(c.ReasoningEffort)) {
 		c.ReasoningEffort = other.ReasoningEffort
+	}
+	if other.CapDefaultReasoningEffort {
+		c.CapDefaultReasoningEffort = true
 	}
 	if other.OutputTokens > 0 && (c.OutputTokens <= 0 || other.OutputTokens < c.OutputTokens) {
 		c.OutputTokens = other.OutputTokens

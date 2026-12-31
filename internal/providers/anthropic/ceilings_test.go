@@ -3,7 +3,6 @@ package anthropic
 import (
 	"context"
 	"fmt"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -100,7 +99,15 @@ func TestWithinRequestCeilings(t *testing.T) {
 // that does not think unless asked. Every model that thinks on its own takes
 // adaptive thinking, which has no budget for withinRequestCeilings to drop.
 func TestModelsThatThinkOnTheirOwnTakeNoBudget(t *testing.T) {
-	for _, model := range slices.Concat(defaultThinkingPrefixes, alwaysThinkingPrefixes) {
+	for _, model := range []string{
+		"claude-opus-5",
+		"claude-sonnet-5",
+		"claude-haiku-5-5",
+		"claude-fable-5",
+		"claude-mythos-5",
+		"claude-opus-5-5",
+	} {
+		assert.True(t, thinksByDefault(model) || AlwaysThinks(model), model)
 		assert.True(t, isAdaptiveThinkingModel(model), model)
 	}
 }

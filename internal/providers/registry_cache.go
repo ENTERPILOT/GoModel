@@ -131,7 +131,7 @@ func (r *ModelRegistry) LoadFromCache(ctx context.Context) (int, error) {
 	r.invalidateSortedCaches()
 	if list != nil {
 		r.modelList = list
-		r.modelListRaw = modelCache.ModelListData
+		r.setModelListRawLocked(modelCache.ModelListData)
 		r.setModelListValidatorLocked(modelCache.ModelListETag, modelCache.ModelListURL)
 	}
 	r.mu.Unlock()
@@ -173,7 +173,7 @@ func (r *ModelRegistry) SaveToCache(ctx context.Context) error {
 	}
 	providerTypes := make(map[core.Provider]string, len(r.providerTypes))
 	maps.Copy(providerTypes, r.providerTypes)
-	modelListRaw := r.modelListRaw
+	modelListRaw := r.getModelListRawLocked()
 	modelListETag := r.modelListETag
 	modelListETagURL := r.modelListETagURL
 	r.mu.RUnlock()

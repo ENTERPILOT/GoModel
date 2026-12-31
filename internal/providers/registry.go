@@ -5,8 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-
-	"github.com/goccy/go-json"
+	"sync/atomic"
 
 	"github.com/enterpilot/gomodel/config"
 	"github.com/enterpilot/gomodel/internal/cache/modelcache"
@@ -26,6 +25,9 @@ type ModelInfo struct {
 	// recompute the merge from the same inputs rather than layering onto its own
 	// previous output, which would otherwise pin stale catalog data in place.
 	Discovered *core.ModelMetadata
+	// Traits holds precomputed runtime adaptation traits compiled at enrichment
+	// publish time for O(1) zero-allocation access on the request hot path.
+	Traits core.ModelRuntimeTraits
 }
 
 // newModelInfo registers a model together with the metadata its provider
@@ -37,12 +39,14 @@ type ModelInfo struct {
 // compare stored values directly.
 func newModelInfo(model core.Model, provider core.Provider, providerName, providerType string) *ModelInfo {
 	model.ID = strings.TrimSpace(model.ID)
+	trimmedType := strings.TrimSpace(providerType)
 	return &ModelInfo{
 		Model:        model,
 		Provider:     provider,
 		ProviderName: strings.TrimSpace(providerName),
-		ProviderType: strings.TrimSpace(providerType),
+		ProviderType: trimmedType,
 		Discovered:   model.Metadata.Clone(),
+		Traits:       core.CompileModelRuntimeTraits(trimmedType, model.ID, model.Metadata),
 	}
 }
 
@@ -75,7 +79,8 @@ type ModelRegistry struct {
 	refreshCh            chan struct{}        // serializes provider/model-list refresh cycles
 	refreshOnce          sync.Once            // initializes refreshCh for zero-value safety
 	modelList            *modeldata.ModelList // parsed model list (nil = not loaded)
-	modelListRaw         json.RawMessage      // raw bytes for cache persistence
+	modelListRawZ        []byte               // zlib-compressed raw bytes for cache persistence
+	readSnap             atomic.Pointer[registryReadSnapshot]
 	// modelListETag is the validator for conditional refetches and
 	// modelListETagURL the URL it was issued by; the validator is only sent
 	// back to that same URL, so a reconfigured MODEL_LIST_URL always fetches
@@ -174,6 +179,7 @@ func (r *ModelRegistry) invalidateSortedCaches() {
 	r.qualifiedByName = nil
 	r.qualifiedByType = nil
 	r.slashModelIndex = nil
+	r.publishReadSnapshotLocked()
 }
 
 // RegisterProvider adds a provider to the registry
@@ -344,6 +350,7 @@ func (r *ModelRegistry) rebuildProviderIndexesLocked() {
 	r.providersByName = byName
 	r.providersByType = byType
 	r.soleUnlistedAcceptor = soleAcceptor
+	r.publishReadSnapshotLocked()
 }
 
 // providerIdentityLocked trims a provider's configured name and type and

@@ -16,8 +16,10 @@ func TestThinkingConfigForEffort(t *testing.T) {
 		want   map[string]any
 	}{
 		{name: "2.5 none disables thinking", model: "gemini-2.5-flash", effort: "none", want: map[string]any{"thinkingBudget": 0}},
+		{name: "2.5 pro none uses minimum positive budget", model: "gemini-2.5-pro", effort: "none", want: map[string]any{"thinkingBudget": 128}},
 		{name: "2.5 minimal uses budget", model: "gemini-2.5-flash", effort: "minimal", want: map[string]any{"thinkingBudget": 1024}},
 		{name: "2.5 high uses budget", model: "gemini-2.5-pro", effort: "high", want: map[string]any{"thinkingBudget": 24576}},
+		{name: "2.5 max uses maximum budget", model: "gemini-2.5-pro", effort: "max", want: map[string]any{"thinkingBudget": 24576}},
 		{name: "2.5 xhigh uses the high budget", model: "gemini-2.5-flash", effort: "xhigh", want: map[string]any{"thinkingBudget": 24576}},
 		{name: "2.5 unknown effort is dropped", model: "gemini-2.5-flash", effort: "ultra", want: nil},
 		{name: "3 flash keeps minimal", model: "gemini-3-flash-preview", effort: "minimal", want: map[string]any{"thinkingLevel": "minimal"}},

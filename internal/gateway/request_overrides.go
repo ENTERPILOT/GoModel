@@ -67,7 +67,11 @@ func withRequestOverrides[Req any, T any](
 // so an adapter that fills in or raises a value of its own (a default token
 // limit, room for a thinking budget, a default effort) keeps it within them.
 func withCeilingsContext(ctx context.Context, ceilings requestparams.Ceilings) context.Context {
-	return core.WithRequestCeilings(ctx, core.RequestCeilings{ReasoningEffort: ceilings.ReasoningEffort, OutputTokens: ceilings.OutputTokens})
+	return core.WithRequestCeilings(ctx, core.RequestCeilings{
+		ReasoningEffort:           ceilings.ReasoningEffort,
+		CapDefaultReasoningEffort: ceilings.CapDefaultReasoningEffort,
+		OutputTokens:              ceilings.OutputTokens,
+	})
 }
 
 // WithRequestCeilings attaches the ceilings of workflow's primary attempt to

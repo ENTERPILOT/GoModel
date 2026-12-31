@@ -777,3 +777,77 @@ func TestResolve_ModalityCapabilitiesDoNotModifyCatalog(t *testing.T) {
 	assert.True(t, meta.Capabilities["vision"])
 	assert.Equal(t, map[string]bool{"function_calling": true}, catalogCapabilities)
 }
+
+func TestResolve_BehaviorEndpointsOwnedByAndNonTextModalities(t *testing.T) {
+	list := &ModelList{
+		Models: map[string]ModelEntry{
+			"claude-sonnet-4-5": {
+				DisplayName: "Claude Sonnet 4.5",
+				OwnedBy:     new("anthropic"),
+				Family:      new("claude"),
+				Modes:       []string{"chat"},
+				Behavior: &core.ModelBehavior{
+					ThinkingMode:         "on_demand",
+					ThinkingStyle:        "budget",
+					PromptCacheMinTokens: new(1024),
+				},
+				Rankings: map[string]RankingEntry{
+					"mmlu_pro": {Score: new(0.84)},
+				},
+			},
+			"multimodal-embed": {
+				DisplayName: "Multimodal Embed",
+				Modes:       []string{"embedding"},
+				Modalities:  &Modalities{Input: []string{"text", "image"}},
+			},
+			"gpt-realtime": {
+				DisplayName: "GPT Realtime",
+				Modes:       []string{"realtime"},
+			},
+		},
+		ProviderModels: map[string]ProviderModelEntry{
+			"bedrock/anthropic.claude-sonnet-4-5-v1:0": {
+				ModelRef:  "claude-sonnet-4-5",
+				Enabled:   true,
+				Endpoints: []string{"/v1/messages"},
+				Behavior: &core.ModelBehavior{
+					PromptCacheMinTokens: new(4096),
+				},
+			},
+			"disabled/claude-sonnet-4-5": {
+				ModelRef:      "claude-sonnet-4-5",
+				Enabled:       false,
+				ContextWindow: new(999),
+			},
+		},
+	}
+
+	meta := Resolve(list, "bedrock", "anthropic.claude-sonnet-4-5-v1:0")
+	require.NotNil(t, meta)
+	assert.Equal(t, "anthropic", meta.OwnedBy)
+	assert.Equal(t, "claude", meta.Family)
+	assert.Equal(t, []string{"/v1/messages"}, meta.Endpoints)
+	require.NotNil(t, meta.Behavior)
+	assert.Equal(t, "on_demand", meta.Behavior.ThinkingMode)
+	assert.Equal(t, "budget", meta.Behavior.ThinkingStyle)
+	require.NotNil(t, meta.Behavior.PromptCacheMinTokens)
+	assert.Equal(t, 4096, *meta.Behavior.PromptCacheMinTokens)
+	require.NotNil(t, meta.Rankings["mmlu_pro"].Score)
+	assert.InDelta(t, 0.84, *meta.Rankings["mmlu_pro"].Score, 0.0001)
+	assert.Nil(t, meta.Rankings["mmlu_pro"].Elo)
+
+	// Disabled provider_model override does not apply; base model still resolves by direct ID.
+	disabledMeta := Resolve(list, "disabled", "claude-sonnet-4-5")
+	require.NotNil(t, disabledMeta)
+	assert.Nil(t, disabledMeta.ContextWindow)
+
+	// Embedding model with image input modality is not mislabeled as chat vision.
+	embedMeta := Resolve(list, "cohere", "multimodal-embed")
+	require.NotNil(t, embedMeta)
+	assert.False(t, embedMeta.Capabilities["vision"])
+
+	// Realtime models map into CategoryAudio.
+	rtMeta := Resolve(list, "openai", "gpt-realtime")
+	require.NotNil(t, rtMeta)
+	assert.Equal(t, []core.ModelCategory{core.CategoryAudio}, rtMeta.Categories)
+}

@@ -167,14 +167,20 @@ models:
 #                         becomes "off"; Claude models on its native
 #                         /messages route are unaffected, where "none"
 #                         stays disabled thinking)
+#   cap_default_reasoning_effort  when true (default: false), also caps the
+#                         implicit default reasoning effort of default-on and
+#                         always-on reasoning models to max_reasoning_effort
+#                         even when the request omits reasoning (never turns
+#                         reasoning on for on-demand models)
 #   max_output_tokens     lowers a higher output token limit (max_tokens,
 #                         max_completion_tokens, max_output_tokens) to this
 #                         number and sets it on a request that sends none
 # The lowest ceiling between a path and the root applies, so a child can
 # tighten its group's ceiling but not loosen it; a policy on / binds every
-# request, with or without a user path. The effort ceiling adds nothing to a
-# request that sets no effort, so it never switches reasoning on. Batches and
-# /p/ passthrough are not capped.
+# request, with or without a user path. Unless cap_default_reasoning_effort is
+# true, the effort ceiling adds nothing to a request that sets no effort, so
+# models run on their upstream defaults. Batches and /p/ passthrough are not
+# capped.
 # A node may limit the gateway endpoints too: api_access takes the groups
 # standard, openai, anthropic, gemini, mcp, info and passthrough, and endpoint
 # patterns such as "POST /v1/embeddings". A request must pass the list of its

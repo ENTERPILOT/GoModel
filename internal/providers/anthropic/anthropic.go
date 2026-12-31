@@ -300,120 +300,51 @@ func (p *Provider) Passthrough(ctx context.Context, req *core.PassthroughRequest
 	}, nil
 }
 
-var adaptiveThinkingPrefixes = []string{
-	"claude-fable-5",
-	"claude-mythos-5",
-	"claude-opus-5",
-	"claude-sonnet-5",
-	"claude-haiku-5-5",
-	"claude-opus-4-8",
-	"claude-opus-4-7",
-	"claude-opus-4-6",
-	"claude-sonnet-4-6",
-}
-
 func isAdaptiveThinkingModel(model string) bool {
-	return matchesModelPrefix(model, adaptiveThinkingPrefixes)
-}
-
-// samplingRejectedPrefixes lists the model families that removed the
-// temperature and top_p sampling parameters. Anthropic rejects a request that
-// carries either of them with a 400 ("`temperature` is deprecated for this
-// model"), regardless of the value, so GoModel drops them instead of failing.
-var samplingRejectedPrefixes = []string{
-	"claude-fable-5",
-	"claude-mythos-5",
-	"claude-opus-5",
-	"claude-sonnet-5",
-	"claude-haiku-5-5",
-	"claude-opus-4-8",
-	"claude-opus-4-7",
+	return core.CompileModelRuntimeTraits("anthropic", model, nil).ThinkingStyle == core.ThinkingStyleAdaptive
 }
 
 func rejectsSamplingParameters(model string) bool {
-	return matchesModelPrefix(model, samplingRejectedPrefixes)
-}
-
-// forcedToolChoiceRejectedPrefixes lists the models that no longer accept
-// tool_choice type "any" or "tool" (only "auto" and "none" remain). Fable 5.1
-// introduced the restriction; Fable 5.2, Opus 5.5 and Sonnet 5.5 kept it.
-// Fable 5, Opus 5 and Haiku 5.5 still honor forced tool use.
-var forcedToolChoiceRejectedPrefixes = []string{
-	"claude-fable-5-1",
-	"claude-fable-5-2",
-	"claude-mythos-5-1",
-	"claude-mythos-5-2",
-	"claude-opus-5-5",
-	"claude-sonnet-5-5",
+	return core.CompileModelRuntimeTraits("anthropic", model, nil).Sampling == core.SamplingNone
 }
 
 func rejectsForcedToolChoice(model string) bool {
-	return matchesModelPrefix(model, forcedToolChoiceRejectedPrefixes)
+	return core.CompileModelRuntimeTraits("anthropic", model, nil).Has(core.TraitForcedToolChoiceRejected)
 }
 
-// defaultThinkingPrefixes lists the model families that think when a request
-// omits thinking and accept thinking {"type": "disabled"} to stop it.
-// disabledThinkingRejectedPrefixes lists the point releases those prefixes
-// would also match that reject "disabled": Opus 5.5 always thinks, and Sonnet
-// 5.5 does not think unless asked. alwaysThinkingPrefixes lists the models
-// that cannot stop thinking at all; the least they can do is effort "low".
-// Every other model gets no thinking block, which is off for models that can
-// turn it off and never risks a rejection.
-var (
-	defaultThinkingPrefixes = []string{
-		"claude-opus-5",
-		"claude-sonnet-5",
-		"claude-haiku-5-5",
-	}
-	disabledThinkingRejectedPrefixes = []string{
-		"claude-opus-5-5",
-		"claude-sonnet-5-5",
-	}
-	alwaysThinkingPrefixes = []string{
-		"claude-fable-5",
-		"claude-mythos-5",
-		"claude-opus-5-5",
-	}
-)
-
-// thinksByDefault reports whether model needs thinking {"type": "disabled"}
-// to answer without thinking.
 func thinksByDefault(model string) bool {
-	return matchesModelPrefix(model, defaultThinkingPrefixes) && !matchesModelPrefix(model, disabledThinkingRejectedPrefixes)
+	return core.CompileModelRuntimeTraits("anthropic", model, nil).ThinkingMode == core.ThinkingDefaultOn
 }
 
 // AlwaysThinks reports whether model thinks on every request and rejects
 // thinking {"type": "disabled"}.
 func AlwaysThinks(model string) bool {
-	return matchesModelPrefix(model, alwaysThinkingPrefixes)
+	return AlwaysThinksWithContext(context.Background(), model)
 }
 
-// matchesModelPrefix reports whether model is one of the prefixes exactly or
-// extends one past a dash, which covers dated snapshots ("claude-opus-4-8-20260301")
-// and point releases ("claude-fable-5" matches "claude-fable-5-1"). The trailing
-// dash keeps "claude-opus-4-6" from matching "claude-opus-4-65".
-func matchesModelPrefix(model string, prefixes []string) bool {
-	for _, prefix := range prefixes {
-		if model == prefix || strings.HasPrefix(model, prefix+"-") {
-			return true
-		}
-	}
-	return false
-}
-
-// xhighRejectedPrefixes lists the adaptive-thinking models that take effort
-// "max" but not "xhigh", the level Opus 4.7 added: Anthropic answers them
-// with a 400 ("This model does not support effort level 'xhigh'").
-var xhighRejectedPrefixes = []string{
-	"claude-opus-4-6",
-	"claude-sonnet-4-6",
+// AlwaysThinksWithContext reports whether model always thinks, consulting
+// precomputed ModelRuntimeTraits on ctx when available.
+func AlwaysThinksWithContext(ctx context.Context, model string) bool {
+	return core.ResolveModelTraits(ctx, "anthropic", model).ThinkingMode == core.ThinkingAlwaysOn
 }
 
 // SupportedEffort returns the effort model is sent for effort: "xhigh"
 // becomes "high", the next level down, on a model that rejects it. Every
 // other effort, in any spelling, is returned as it is.
 func SupportedEffort(model, effort string) string {
-	if strings.EqualFold(strings.TrimSpace(effort), "xhigh") && matchesModelPrefix(model, xhighRejectedPrefixes) {
+	return SupportedEffortWithContext(context.Background(), model, effort)
+}
+
+// SupportedEffortWithContext maps effort onto the level model accepts,
+// consulting precomputed ModelRuntimeTraits on ctx when available.
+func SupportedEffortWithContext(ctx context.Context, model, effort string) string {
+	return supportedEffortForTraits(core.ResolveModelTraits(ctx, "anthropic", model), effort)
+}
+
+func supportedEffortForTraits(traits core.ModelRuntimeTraits, effort string) string {
+	if strings.EqualFold(strings.TrimSpace(effort), "xhigh") &&
+		traits.AcceptedEfforts != 0 && !traits.AcceptedEfforts.Has(core.EffortBitXHigh) &&
+		traits.AcceptedEfforts.Has(core.EffortBitHigh) {
 		return "high"
 	}
 	return effort

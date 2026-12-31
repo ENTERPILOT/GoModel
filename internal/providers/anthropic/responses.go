@@ -98,7 +98,7 @@ func anthropicResponsesUsagePayload(usage *anthropicUsage) map[string]any {
 
 // Responses sends a Responses API request to Anthropic (converted to messages format)
 func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesResponse, error) {
-	anthropicReq, toolNames, err := convertResponsesRequestToAnthropicWithToolNames(req)
+	anthropicReq, toolNames, err := convertResponsesRequestToAnthropicWithToolNamesContext(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +121,7 @@ func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*
 
 // StreamResponses returns a raw response body for streaming Responses API (caller must close)
 func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesRequest) (io.ReadCloser, error) {
-	anthropicReq, toolNames, err := convertResponsesRequestToAnthropicWithToolNames(req)
+	anthropicReq, toolNames, err := convertResponsesRequestToAnthropicWithToolNamesContext(ctx, req)
 	if err != nil {
 		return nil, err
 	}

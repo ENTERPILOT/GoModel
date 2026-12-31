@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/base64"
 	"io"
 	"strings"
 )
@@ -119,4 +120,17 @@ type FileContentResponse struct {
 	Filename    string
 	ContentType string
 	Data        []byte
+}
+
+// DecodeInlineTextDataURL decodes a base64 data URL with a text/* media type.
+func DecodeInlineTextDataURL(fileData string) (string, bool) {
+	header, data, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(fileData), "data:"), ",")
+	if !ok || !strings.HasPrefix(strings.ToLower(header), "text/") || !strings.HasSuffix(strings.ToLower(header), ";base64") {
+		return "", false
+	}
+	decoded, err := base64.StdEncoding.DecodeString(data)
+	if err != nil {
+		return "", false
+	}
+	return string(decoded), true
 }

@@ -31,7 +31,7 @@ var capabilityAliases = map[string]string{
 	"json_schema":               "structured_output",
 	"structured_outputs":        "structured_output",
 	"structured_output":         "structured_output",
-	"response_schema":           "response_schema",
+	"response_schema":           "structured_output",
 	"reasoning":                 "reasoning",
 	"thinking":                  "reasoning",
 	"extended_thinking":         "reasoning",

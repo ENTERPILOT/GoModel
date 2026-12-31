@@ -111,6 +111,9 @@ func (r *ModelRegistry) publishFilteredInventoryLocked() int {
 	dropped := filterProviderModelMaps(r.providerModelFilters, published)
 	r.modelsByProvider = published
 	r.models = rebuildGlobalModelMap(published, r.freshFirstProviderOrderLocked())
+	r.qualifiedByName = nil
+	r.qualifiedByType = nil
+	r.publishReadSnapshotLocked()
 	return dropped
 }
 

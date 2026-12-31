@@ -31,7 +31,7 @@ func (p *Provider) openMessagesStream(ctx context.Context, anthropicReq *anthrop
 
 // StreamChatCompletion returns a raw response body for streaming (caller must close)
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatRequest) (io.ReadCloser, error) {
-	anthropicReq, err := convertToAnthropicRequest(req)
+	anthropicReq, err := convertToAnthropicRequestWithContext(ctx, req)
 	if err != nil {
 		return nil, err
 	}

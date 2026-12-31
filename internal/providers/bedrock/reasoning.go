@@ -41,21 +41,32 @@ func claudeModel(modelID string) (string, bool) {
 	return strings.ReplaceAll(name, ".", "-"), true
 }
 
+func claudeModelWithContext(ctx context.Context, modelID string) (string, bool) {
+	if name, ok := claudeModel(modelID); ok {
+		return name, true
+	}
+	traits := core.ResolveModelTraits(ctx, "bedrock", modelID)
+	if traits.Family == "claude" || traits.OwnedBy == "anthropic" {
+		return strings.ReplaceAll(core.BareModelID(modelID), ".", "-"), true
+	}
+	return "", false
+}
+
 // applyClaudeRequest adapts a Converse request to what Claude accepts: the
 // sampling parameters the model takes, and the thinking configuration for the
 // reasoning the client asked for. Bedrock returns the model's own validation
 // errors, so the limits are those of Anthropic's API.
 func applyClaudeRequest(ctx context.Context, parts *converseParts, model string, req *core.ChatRequest) {
-	dropUnsupportedSampling(parts, model)
+	dropUnsupportedSampling(ctx, parts, model)
 
-	thinking, ok := anthropic.ThinkingFor(model, req)
+	thinking, ok := anthropic.ThinkingForWithContext(ctx, model, req)
 	if !ok {
 		return
 	}
 	thinks := thinking.Type != "disabled"
-	if thinks && forcesToolUse(parts.toolCfg) {
-		// Claude rejects thinking together with a forced tool call. The tool
-		// call is what the client depends on, so thinking gives way.
+	if thinking.Type == "enabled" && forcesToolUse(parts.toolCfg) {
+		// Manual extended thinking is rejected together with a forced tool
+		// call; adaptive thinking supports forced tool use.
 		slog.Info("thinking left out: tool_choice forces tool use", "model", model)
 		return
 	}
@@ -132,13 +143,13 @@ func fitThinkingBudget(ctx context.Context, parts *converseParts, thinking *anth
 // with a 400: both on the models that removed them, and top_p whenever
 // temperature is also set, which no current Claude model accepts. Failing the
 // request would break every OpenAI SDK that fills in both defaults.
-func dropUnsupportedSampling(parts *converseParts, model string) {
+func dropUnsupportedSampling(ctx context.Context, parts *converseParts, model string) {
 	cfg := parts.infCfg
 	if cfg == nil || (cfg.Temperature == nil && cfg.TopP == nil) {
 		return
 	}
 	switch {
-	case anthropic.RejectsSamplingParameters(model):
+	case anthropic.RejectsSamplingParametersWithContext(ctx, model):
 		slog.Warn("dropping sampling parameters the model does not accept", "model", model)
 		cfg.Temperature, cfg.TopP = nil, nil
 	case cfg.Temperature != nil && cfg.TopP != nil:

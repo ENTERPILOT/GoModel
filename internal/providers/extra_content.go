@@ -30,7 +30,13 @@ func extraContentVendorFor(providerType string) string {
 // the selected provider when it implements ModelExtraContentVendorResolver, else the provider-type default.
 func routeExtraContentVendor(route resolvedRoute) string {
 	if resolver, ok := route.provider.(core.ModelExtraContentVendorResolver); ok {
-		return resolver.ExtraContentVendor(route.selector.Model)
+		if vendor := resolver.ExtraContentVendor(route.selector.Model); vendor != "" {
+			return vendor
+		}
+		if route.info != nil && route.info.Traits.Has(core.TraitSupportsMessagesEndpoint) {
+			return core.ExtraContentVendorAnthropic
+		}
+		return ""
 	}
 	return extraContentVendorFor(route.providerType)
 }

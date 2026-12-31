@@ -1,7 +1,6 @@
 package openai
 
 import (
-	"encoding/base64"
 	"slices"
 	"strings"
 
@@ -45,14 +44,14 @@ func needsFileAdapting(part core.ContentPart) bool {
 	if part.Type != "file" || part.File == nil || part.File.FileData == "" {
 		return false
 	}
-	_, isText := inlineText(part.File.FileData)
+	_, isText := core.DecodeInlineTextDataURL(part.File.FileData)
 	return part.File.Filename == "" || isText
 }
 
 // adaptFilePart applies adaptInlineFiles to one part.
 func adaptFilePart(part core.ContentPart) core.ContentPart {
 	file := *part.File
-	if text, ok := inlineText(file.FileData); ok {
+	if text, ok := core.DecodeInlineTextDataURL(file.FileData); ok {
 		if name := strings.TrimSpace(file.Filename); name != "" {
 			text = name + "\n\n" + text
 		}
@@ -63,17 +62,4 @@ func adaptFilePart(part core.ContentPart) core.ContentPart {
 	}
 	part.File = &file
 	return part
-}
-
-// inlineText decodes a base64 data URL with a text/* media type.
-func inlineText(fileData string) (string, bool) {
-	header, data, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(fileData), "data:"), ",")
-	if !ok || !strings.HasPrefix(strings.ToLower(header), "text/") || !strings.HasSuffix(strings.ToLower(header), ";base64") {
-		return "", false
-	}
-	decoded, err := base64.StdEncoding.DecodeString(data)
-	if err != nil {
-		return "", false
-	}
-	return string(decoded), true
 }

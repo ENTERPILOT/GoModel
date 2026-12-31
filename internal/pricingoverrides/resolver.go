@@ -36,10 +36,12 @@ func (s *Service) ResolvePricing(model, providerName string) *core.ModelPricing 
 		}
 	}
 
-	if rule, ok := s.snapshot().matchingOverride(providerName, model); ok {
-		return mergePricing(basePricing, rule.override.Pricing)
+	if snap := s.snapshot(); len(snap.order) > 0 {
+		if rule, ok := snap.matchingOverride(providerName, model); ok {
+			return mergePricing(basePricing, rule.override.Pricing)
+		}
 	}
-	return cloneBasePricing(basePricing)
+	return ensurePricingCurrency(basePricing)
 }
 
 // HasModelPricing reports whether pricing is declared for exactly this model:
@@ -65,12 +67,18 @@ func (s *Service) HasModelPricing(model, providerName string) bool {
 		(rawModel != model && s.base.ResolvePricing(rawModel, providerName) != nil)
 }
 
-func cloneBasePricing(base *core.ModelPricing) *core.ModelPricing {
+// ensurePricingCurrency returns base directly (zero allocations) when its
+// currency is already populated, cloning only when an empty currency needs
+// normalization.
+func ensurePricingCurrency(base *core.ModelPricing) *core.ModelPricing {
 	if base == nil {
 		return nil
 	}
+	if strings.TrimSpace(base.Currency) != "" {
+		return base
+	}
 	cloned := base.Clone()
-	if cloned != nil && strings.TrimSpace(cloned.Currency) == "" {
+	if cloned != nil {
 		cloned.Currency = CurrencyUSD
 	}
 	return cloned

@@ -153,6 +153,9 @@ func onlyHasModes(model core.Model, allowed ...string) bool {
 
 // ModelCount returns the number of registered models
 func (r *ModelRegistry) ModelCount() int {
+	if snap := r.readSnap.Load(); snap != nil {
+		return len(snap.models)
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return len(r.models)

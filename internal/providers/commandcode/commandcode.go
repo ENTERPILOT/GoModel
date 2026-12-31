@@ -24,22 +24,10 @@ import (
 const defaultBaseURL = "https://api.commandcode.ai/provider/v1"
 
 // messagesModelsEnvVar names a comma-separated override list of model IDs
-// that must be routed to the Anthropic-native /messages endpoint.
+// that must be routed to the Anthropic-native /messages endpoint. When unset,
+// routing is driven by model endpoint/family traits ("/v1/messages" or Claude
+// family in models.json).
 const messagesModelsEnvVar = "COMMANDCODE_MESSAGES_MODELS"
-
-// defaultMessagesPrefixes lists the bare-model-id prefixes Command Code
-// serves ONLY on its Anthropic-native /messages endpoint. Per the Provider
-// API docs, Claude models answer on /messages only: /chat/completions and
-// /responses reject them with 400 unsupported_model ("must be called via
-// /provider/v1/messages"). The prefix rule covers every Claude generation
-// (haiku, sonnet, opus, fable, …) and every plan — GOAT, Pro, Max, Team,
-// and pay-as-you-go credits alike; plan access is enforced upstream per
-// model, never by endpoint. The three open models that also answer on
-// /messages (GLM-5.3 Flash, Kimi K3, DeepSeek V4.1 Flash) stay on
-// /chat/completions here: both shapes serve them, so this adapter keeps
-// the shape its clients already speak. Override the whole rule with
-// COMMANDCODE_MESSAGES_MODELS (an explicit comma-separated model list).
-var defaultMessagesPrefixes = []string{"claude-"}
 
 // Registration provides factory registration for the Command Code provider.
 // The "commandcode" type derives COMMANDCODE_API_KEY,
@@ -75,7 +63,7 @@ type Provider struct {
 	*openai.ChatCompatible
 	messages       messagesProvider
 	messagesModels map[string]struct{}
-	messagesPrefix []string
+	hasEnvOverride bool
 	// headers yields the session/ZDR headers (session.go). Typed requests
 	// receive them through the ChatCompatible and Anthropic hooks;
 	// Passthrough merges them under the caller's opaque headers.
@@ -111,7 +99,7 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 		ChatCompatible: chat,
 		messages:       messages,
 		messagesModels: messagesModels,
-		messagesPrefix: messagesPrefixes(messagesModels),
+		hasEnvOverride: len(messagesModels) > 0,
 		headers:        headers,
 		zdrEnabled:     zdrEnabled,
 		defaultEffort:  defaultEffort,
@@ -136,10 +124,10 @@ func nativeOpts(opts providers.ProviderOptions) providers.ProviderOptions {
 // as well.
 func compatibleConfig(baseURL string, headers func(context.Context) http.Header, defaultEffort string) openai.CompatibleProviderConfig {
 	return openai.CompatibleProviderConfig{
-		ProviderName:       "commandcode",
-		BaseURL:            baseURL,
-		AdaptChatRequest:   chatRequestAdapter(defaultEffort, deepseek.LoadJSONSchemaMode()),
-		ChatRequestHeaders: chatRequestHeaders(headers),
+		ProviderName:            "commandcode",
+		BaseURL:                 baseURL,
+		AdaptChatRequestContext: chatRequestAdapter(defaultEffort, deepseek.LoadJSONSchemaMode()),
+		ChatRequestHeaders:      chatRequestHeaders(headers),
 	}
 }
 
@@ -152,7 +140,7 @@ func loadMessagesModels() map[string]struct{} {
 	if override == "" {
 		return set
 	}
-	for _, id := range strings.Split(override, ",") {
+	for id := range strings.SplitSeq(override, ",") {
 		if id = strings.TrimSpace(id); id != "" {
 			set[id] = struct{}{}
 		}
@@ -160,42 +148,26 @@ func loadMessagesModels() map[string]struct{} {
 	return set
 }
 
-// messagesPrefixes returns the bare-model-id prefixes routed to /messages
-// by default. A non-empty explicit override list replaces the prefix rule
-// entirely (an operator who lists models wants exactly those, nothing
-// more); an empty override — unset, blank, or entries that are all empty
-// such as "," — leaves the prefix rule in place, so a malformed env value
-// can never silently disable Claude routing. The default slice is copied
-// so no caller can mutate the package-level rule.
-func messagesPrefixes(override map[string]struct{}) []string {
-	if len(override) > 0 {
-		return nil
-	}
-	return append([]string(nil), defaultMessagesPrefixes...)
+// usesMessages reports whether a model must be served through the
+// Anthropic /messages endpoint.
+func (p *Provider) usesMessages(model string) bool {
+	return p.usesMessagesWithContext(context.Background(), model)
 }
 
-// usesMessages reports whether a model must be served through the
-// Anthropic /messages endpoint. An explicit override entry wins first —
-// matched on the full model ID, then on the bare ID, so an operator can
-// list either spelling — then the default prefix rule (every "claude-*"
-// model) decides on the bare ID.
-func (p *Provider) usesMessages(model string) bool {
-	if _, ok := p.messagesModels[model]; ok {
-		return true
-	}
+func (p *Provider) usesMessagesWithContext(ctx context.Context, model string) bool {
 	bare := model
 	if i := strings.LastIndex(bare, "/"); i >= 0 {
 		bare = bare[i+1:]
 	}
-	if _, ok := p.messagesModels[bare]; ok {
-		return true
-	}
-	for _, prefix := range p.messagesPrefix {
-		if strings.HasPrefix(bare, prefix) {
+	if p.hasEnvOverride {
+		if _, ok := p.messagesModels[model]; ok {
 			return true
 		}
+		_, ok := p.messagesModels[bare]
+		return ok
 	}
-	return false
+	traits := core.ResolveModelTraits(ctx, "commandcode", model)
+	return traits.Has(core.TraitSupportsMessagesEndpoint) || traits.Family == "claude"
 }
 
 // ExtraContentVendor keeps Anthropic replay state only for /messages models.
@@ -209,7 +181,7 @@ func (p *Provider) ExtraContentVendor(model string) string {
 // ChatCompletion routes Anthropic-only models to /messages and everything
 // else to /chat/completions.
 func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*core.ChatResponse, error) {
-	if req != nil && p.usesMessages(req.Model) {
+	if req != nil && p.usesMessagesWithContext(ctx, req.Model) {
 		return p.messages.ChatCompletion(ctx, req)
 	}
 	return p.ChatCompatible.ChatCompletion(ctx, withinEffortCeiling(ctx, req, p.defaultEffort))
@@ -217,7 +189,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 
 // StreamChatCompletion mirrors ChatCompletion's per-model endpoint routing.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatRequest) (io.ReadCloser, error) {
-	if req != nil && p.usesMessages(req.Model) {
+	if req != nil && p.usesMessagesWithContext(ctx, req.Model) {
 		return p.messages.StreamChatCompletion(ctx, req)
 	}
 	return p.ChatCompatible.StreamChatCompletion(ctx, withinEffortCeiling(ctx, req, p.defaultEffort))

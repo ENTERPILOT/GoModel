@@ -328,7 +328,11 @@ func requestCeilingsScopedHash(hash string, ceilings core.RequestCeilings) strin
 	if ceilings == (core.RequestCeilings{}) {
 		return hash
 	}
-	return sha256HexOf("request_ceilings\x00" + ceilings.ReasoningEffort + "\x00" + strconv.Itoa(ceilings.OutputTokens) + "\x00" + hash)
+	capDef := ""
+	if ceilings.CapDefaultReasoningEffort {
+		capDef = "\x00cap_default"
+	}
+	return sha256HexOf("request_ceilings\x00" + ceilings.ReasoningEffort + capDef + "\x00" + strconv.Itoa(ceilings.OutputTokens) + "\x00" + hash)
 }
 
 // userPathPartitionedHash scopes a cache identity (an exact-cache key or a

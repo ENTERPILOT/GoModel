@@ -25,6 +25,10 @@ func (r *ModelRegistry) ResolveProviderSelector(segment, modelID string) (core.M
 	}
 	key := segment + "/" + modelID
 
+	if snap := r.readSnap.Load(); snap != nil && snap.qualifiedByName != nil {
+		return lookupSelectorIndex(snap.qualifiedByName, snap.qualifiedByType, key)
+	}
+
 	r.mu.RLock()
 	if r.qualifiedByName != nil {
 		sel, ok := lookupSelectorIndex(r.qualifiedByName, r.qualifiedByType, key)
@@ -140,6 +144,12 @@ func (r *ModelRegistry) lookupSelectorLocked(selector core.ModelSelector) (*Mode
 // GetModelForSelector is GetModel for an already-parsed selector.
 // Callers must treat the returned data as read-only.
 func (r *ModelRegistry) GetModelForSelector(selector core.ModelSelector) *ModelInfo {
+	if snap := r.readSnap.Load(); snap != nil {
+		if info, ok := snap.lookupSelector(selector); ok {
+			return info
+		}
+		return nil
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -151,6 +161,12 @@ func (r *ModelRegistry) GetModelForSelector(selector core.ModelSelector) *ModelI
 
 // GetProvider returns the provider for the given model, or nil if not found
 func (r *ModelRegistry) GetProvider(model string) core.Provider {
+	if snap := r.readSnap.Load(); snap != nil {
+		if info, ok := snap.lookup(model); ok {
+			return info.Provider
+		}
+		return nil
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -163,6 +179,12 @@ func (r *ModelRegistry) GetProvider(model string) core.Provider {
 // GetModel returns the registry-backed model info for the given model, or nil if not found.
 // Callers must treat the returned data as read-only.
 func (r *ModelRegistry) GetModel(model string) *ModelInfo {
+	if snap := r.readSnap.Load(); snap != nil {
+		if info, ok := snap.lookup(model); ok {
+			return info
+		}
+		return nil
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -175,6 +197,13 @@ func (r *ModelRegistry) GetModel(model string) *ModelInfo {
 // LookupModel returns a shallow copy of the concrete model for the given selector.
 // Qualified selectors use the configured provider name prefix when present.
 func (r *ModelRegistry) LookupModel(model string) (*core.Model, bool) {
+	if snap := r.readSnap.Load(); snap != nil {
+		if info, ok := snap.lookup(model); ok {
+			cloned := info.Model
+			return &cloned, true
+		}
+		return nil, false
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -187,6 +216,10 @@ func (r *ModelRegistry) LookupModel(model string) (*core.Model, bool) {
 
 // Supports returns true if the registry has a provider for the given model
 func (r *ModelRegistry) Supports(model string) bool {
+	if snap := r.readSnap.Load(); snap != nil {
+		_, ok := snap.lookup(model)
+		return ok
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -200,6 +233,13 @@ func (r *ModelRegistry) Supports(model string) bool {
 // resolving stale models so direct requests still reach the provider and fail
 // with an honest 502/503 instead of "model not found".
 func (r *ModelRegistry) ModelAvailable(model string) bool {
+	if snap := r.readSnap.Load(); snap != nil {
+		info, ok := snap.lookup(model)
+		if !ok {
+			return false
+		}
+		return !snap.staleProviders[info.ProviderName]
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -346,6 +386,12 @@ func (r *ModelRegistry) providerForbidsModelByStaticPolicyLocked(providerName, m
 // GetProviderType returns the provider type string for the given model.
 // Returns empty string if the model is not found.
 func (r *ModelRegistry) GetProviderType(model string) string {
+	if snap := r.readSnap.Load(); snap != nil {
+		if info, ok := snap.lookup(model); ok {
+			return info.ProviderType
+		}
+		return ""
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -358,6 +404,12 @@ func (r *ModelRegistry) GetProviderType(model string) string {
 // GetProviderName returns the concrete configured provider instance name for
 // the given model selector. Returns empty string if the model is not found.
 func (r *ModelRegistry) GetProviderName(model string) string {
+	if snap := r.readSnap.Load(); snap != nil {
+		if info, ok := snap.lookup(model); ok {
+			return info.ProviderName
+		}
+		return ""
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 

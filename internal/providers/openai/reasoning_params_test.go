@@ -110,3 +110,100 @@ func TestSamplingForResponses(t *testing.T) {
 		})
 	}
 }
+
+func TestChatAndResponses_FlatNoneCapDefaultAndMetadataTraits(t *testing.T) {
+	t.Run("flat reasoning_effort none is dropped on gpt-4o and clamped on gpt-6-astra", func(t *testing.T) {
+		tests := []struct {
+			model      string
+			wantEffort any
+		}{
+			{model: "gpt-4o", wantEffort: nil},
+			{model: "gpt-5.5", wantEffort: "none"},
+			{model: "gpt-6-astra", wantEffort: "low"},
+		}
+		for _, tt := range tests {
+			server, capture := providertest.JSONServer(t, http.StatusOK, providertest.ChatCompletionJSON)
+			provider := New(providers.ProviderConfig{APIKey: testAPIKey, BaseURL: server.URL}, providertest.Options(llmclient.Hooks{})).(*Provider)
+			req := core.ChatRequest{
+				Model:       tt.model,
+				Messages:    []core.Message{{Role: "user", Content: "hi"}},
+				ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{"reasoning_effort": json.RawMessage(`"none"`)}),
+			}
+			_, err := provider.ChatCompletion(t.Context(), &req)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantEffort, capture.Last(t).JSON(t)["reasoning_effort"], tt.model)
+		}
+	})
+
+	t.Run("CapDefaultReasoningEffort caps omitted effort only when enabled", func(t *testing.T) {
+		server, capture := providertest.JSONServer(t, http.StatusOK, providertest.ChatCompletionJSON)
+		provider := New(providers.ProviderConfig{APIKey: testAPIKey, BaseURL: server.URL}, providertest.Options(llmclient.Hooks{})).(*Provider)
+		req := core.ChatRequest{Model: "gpt-5.5", Messages: []core.Message{{Role: "user", Content: "hi"}}}
+
+		uncappedCtx := core.WithRequestCeilings(t.Context(), core.RequestCeilings{ReasoningEffort: "low"})
+		_, err := provider.ChatCompletion(uncappedCtx, &req)
+		require.NoError(t, err)
+		assert.Nil(t, capture.Last(t).JSON(t)["reasoning_effort"])
+
+		cappedCtx := core.WithRequestCeilings(t.Context(), core.RequestCeilings{
+			ReasoningEffort:           "low",
+			CapDefaultReasoningEffort: true,
+		})
+		_, err = provider.ChatCompletion(cappedCtx, &req)
+		require.NoError(t, err)
+		assert.Equal(t, "low", capture.Last(t).JSON(t)["reasoning_effort"])
+	})
+
+	t.Run("direct Responses clamps unsupported effort and drops reasoning on gpt-4o", func(t *testing.T) {
+		server, capture := providertest.JSONServer(t, http.StatusOK, responsesReplyJSON)
+		provider := New(providers.ProviderConfig{APIKey: testAPIKey, BaseURL: server.URL}, providertest.Options(llmclient.Hooks{})).(*Provider)
+
+		_, err := provider.Responses(t.Context(), &core.ResponsesRequest{
+			Model:     "gpt-6-luna",
+			Input:     "hi",
+			Reasoning: &core.Reasoning{Effort: "minimal"},
+		})
+		require.NoError(t, err)
+		sentReasoning, _ := capture.Last(t).JSON(t)["reasoning"].(map[string]any)
+		assert.Equal(t, "low", sentReasoning["effort"])
+
+		_, err = provider.Responses(t.Context(), &core.ResponsesRequest{
+			Model:     "gpt-4o",
+			Input:     "hi",
+			Reasoning: &core.Reasoning{Effort: "low"},
+		})
+		require.NoError(t, err)
+		assert.Nil(t, capture.Last(t).JSON(t)["reasoning"])
+	})
+
+	t.Run("metadata behavior drives unknown model ID without code change", func(t *testing.T) {
+		server, capture := providertest.JSONServer(t, http.StatusOK, providertest.ChatCompletionJSON)
+		provider := New(providers.ProviderConfig{APIKey: testAPIKey, BaseURL: server.URL}, providertest.Options(llmclient.Hooks{})).(*Provider)
+
+		usesMaxComp := true
+		meta := &core.ModelMetadata{
+			Behavior: &core.ModelBehavior{
+				ThinkingMode:            "always_on",
+				ThinkingStyle:           "effort",
+				ReasoningEfforts:        []string{"medium", "high"},
+				Sampling:                "when_reasoning_off",
+				UsesMaxCompletionTokens: &usesMaxComp,
+			},
+		}
+		ctx := core.WithModelMetadata(t.Context(), "openai", "acme-reasoner-1", meta)
+		temp := 0.7
+		maxTok := 256
+		_, err := provider.ChatCompletion(ctx, &core.ChatRequest{
+			Model:       "acme-reasoner-1",
+			Messages:    []core.Message{{Role: "user", Content: "hi"}},
+			Temperature: &temp,
+			MaxTokens:   &maxTok,
+			Reasoning:   &core.Reasoning{Effort: "none"},
+		})
+		require.NoError(t, err)
+		sent := capture.Last(t).JSON(t)
+		assert.Equal(t, "medium", sent["reasoning_effort"])
+		assert.Nil(t, sent["temperature"])
+		assert.Equal(t, float64(256), sent["max_completion_tokens"])
+	})
+}

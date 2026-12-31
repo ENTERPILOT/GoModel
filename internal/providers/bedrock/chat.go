@@ -153,7 +153,7 @@ func buildConverseParts(ctx context.Context, req *core.ChatRequest) (conversePar
 		return converseParts{}, core.NewInvalidRequestError("bedrock chat request requires a model", nil)
 	}
 
-	claude, isClaude := claudeModel(model)
+	claude, isClaude := claudeModelWithContext(ctx, model)
 	system, messages, err := convertMessages(req.Messages, isClaude)
 	if err != nil {
 		return converseParts{}, err

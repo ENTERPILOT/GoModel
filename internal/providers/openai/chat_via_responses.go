@@ -12,6 +12,7 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/providers"
+	"github.com/enterpilot/gomodel/internal/requestparams"
 )
 
 // OpenAI Chat Completions rejects or silently degrades some requests that the
@@ -20,17 +21,75 @@ import (
 // else stays on Chat Completions, and a request whose fields the translation
 // cannot carry exactly stays there too, so routing never loses data.
 
+// Responses adapts OpenAI reasoning effort against ModelRuntimeTraits before
+// forwarding to /v1/responses.
+func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesResponse, error) {
+	return p.CompatibleProvider.Responses(ctx, adaptResponsesRequestWithContext(ctx, req))
+}
+
+// StreamResponses adapts OpenAI reasoning effort against ModelRuntimeTraits
+// before streaming from /v1/responses.
+func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesRequest) (io.ReadCloser, error) {
+	return p.CompatibleProvider.StreamResponses(ctx, adaptResponsesRequestWithContext(ctx, req))
+}
+
+func adaptResponsesRequestWithContext(ctx context.Context, req *core.ResponsesRequest) *core.ResponsesRequest {
+	if req == nil {
+		return nil
+	}
+	traits := core.ResolveModelTraits(ctx, "openai", req.Model)
+	if traits.ThinkingMode == core.ThinkingUnsupported {
+		if req.Reasoning == nil {
+			return req
+		}
+		adapted := *req
+		adapted.Reasoning = nil
+		return &adapted
+	}
+	if req.Reasoning != nil {
+		if effort := strings.TrimSpace(req.Reasoning.Effort); effort != "" {
+			mapped := supportedEffortFromTraits(traits, effort)
+			if mapped == effort {
+				return req
+			}
+			adapted := *req
+			reasoning := *req.Reasoning
+			reasoning.Effort = mapped
+			adapted.Reasoning = &reasoning
+			return &adapted
+		}
+	}
+	ceilings := core.RequestCeilingsFromContext(ctx)
+	if ceilings.CapDefaultReasoningEffort && ceilings.ReasoningEffort != "" &&
+		(traits.ThinkingMode == core.ThinkingDefaultOn || traits.ThinkingMode == core.ThinkingAlwaysOn) {
+		ceilingRank := requestparams.EffortRank(ceilings.ReasoningEffort)
+		if ceilingRank >= 0 && (traits.DefaultEffortRank < 0 || int(traits.DefaultEffortRank) > ceilingRank) {
+			adapted := *req
+			var reasoning core.Reasoning
+			if req.Reasoning != nil {
+				reasoning = *req.Reasoning
+			}
+			reasoning.Effort = supportedEffortFromTraits(traits, ceilings.ReasoningEffort)
+			adapted.Reasoning = &reasoning
+			return &adapted
+		}
+	}
+	return req
+}
+
 // ChatCompletion serves the request through Chat Completions, or through the
 // Responses API when Chat Completions cannot serve it (see needsResponses).
 // Stop sequences the model rejects are emulated (see takeStopSequences).
 func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*core.ChatResponse, error) {
-	req, stops, err := takeStopSequences(req)
+	req, stops, err := takeStopSequencesWithContext(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	req = providers.ChatWithinEffortCeiling(ctx, req, sentEffort)
+	req = providers.ChatWithinEffortCeiling(ctx, req, func(candidate *core.ChatRequest) string {
+		return sentEffortWithContext(ctx, candidate)
+	})
 	var resp *core.ChatResponse
-	if responsesReq, ok := responsesRoute(req); ok {
+	if responsesReq, ok := responsesRouteWithContext(ctx, req); ok {
 		routed, err := p.Responses(ctx, responsesReq)
 		if err != nil {
 			return nil, err
@@ -49,13 +108,15 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 // StreamChatCompletion is ChatCompletion for streaming requests; a request
 // served through the Responses API is streamed back as chat completion chunks.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatRequest) (io.ReadCloser, error) {
-	req, stops, err := takeStopSequences(req)
+	req, stops, err := takeStopSequencesWithContext(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	req = providers.ChatWithinEffortCeiling(ctx, req, sentEffort)
+	req = providers.ChatWithinEffortCeiling(ctx, req, func(candidate *core.ChatRequest) string {
+		return sentEffortWithContext(ctx, candidate)
+	})
 	var stream io.ReadCloser
-	if responsesReq, ok := responsesRoute(req); ok {
+	if responsesReq, ok := responsesRouteWithContext(ctx, req); ok {
 		routed, err := p.StreamResponses(ctx, responsesReq)
 		if err != nil {
 			return nil, err
@@ -71,13 +132,13 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatReque
 	return stream, nil
 }
 
-// responsesRoute returns the Responses request for a chat request that must
-// be served through the Responses API and can be translated exactly.
-func responsesRoute(req *core.ChatRequest) (*core.ResponsesRequest, bool) {
-	if !needsResponses(req) {
+// responsesRouteWithContext returns the Responses request for a chat request
+// that must be served through the Responses API and can be translated exactly.
+func responsesRouteWithContext(ctx context.Context, req *core.ChatRequest) (*core.ResponsesRequest, bool) {
+	if !needsResponsesWithContext(ctx, req) {
 		return nil, false
 	}
-	responsesReq, err := chatToResponsesRequest(req)
+	responsesReq, err := chatToResponsesRequestWithContext(ctx, req)
 	if err != nil {
 		slog.Debug("chat request stays on Chat Completions", "model", req.Model, "reason", err)
 		return nil, false
@@ -97,36 +158,24 @@ var chatPassthroughFields = []string{"prompt_cache_key", "prompt_cache_retention
 // Responses fields.
 var chatMappedFields = []string{"max_completion_tokens", "reasoning_effort", "verbosity", "response_format"}
 
-// needsResponses reports whether a chat request must be served through the
-// Responses API:
-//   - function tools with reasoning on GPT-5.6+: Chat Completions accepts tools
-//     there only with reasoning_effort "none", which gpt-6-astra and gpt-6.1
-//     reject outright;
-//   - tool results carrying images or files, which Chat Completions accepts
-//     but the model never sees;
-//   - file parts given by URL, which Chat Completions does not accept.
-//
-// The content cases apply to every OpenAI model name; models that predate
-// the Responses API cannot take images or files on Chat Completions either.
-func needsResponses(req *core.ChatRequest) bool {
+// needsResponsesWithContext reports whether a chat request must be served
+// through the Responses API according to ModelRuntimeTraits:
+//   - function tools with reasoning on models where Chat Completions requires
+//     reasoning_effort "none" (or models that always think);
+//   - tool results carrying images or files, or file parts given by URL, on
+//     models that support the Responses API.
+func needsResponsesWithContext(ctx context.Context, req *core.ChatRequest) bool {
 	if req == nil {
 		return false
 	}
-	if len(req.Tools) > 0 && restrictsChatTools(req.Model) {
-		effort := requestedEffort(req)
-		if rejectsNoReasoning(req.Model) || (effort != "" && effort != "none") {
+	traits := core.ResolveModelTraits(ctx, "openai", req.Model)
+	if len(req.Tools) > 0 && traits.Has(core.TraitChatToolsRequireNoReasoning) {
+		effort := providers.EffectiveChatEffort(ctx, req, traits)
+		if traits.ThinkingMode == core.ThinkingAlwaysOn || (effort != "" && effort != "none") {
 			return true
 		}
 	}
-	return isOpenAIModelName(req.Model) && hasContentChatCannotCarry(req.Messages)
-}
-
-// isOpenAIModelName reports whether the model is named like an OpenAI chat
-// model, so a custom endpoint configured as this provider keeps its own
-// model names on Chat Completions.
-func isOpenAIModelName(model string) bool {
-	m := strings.ToLower(strings.TrimSpace(model))
-	return strings.HasPrefix(m, "gpt-") || strings.HasPrefix(m, "chatgpt-") || isOSeriesModel(m)
+	return traits.Has(core.TraitSupportsResponses) && hasContentChatCannotCarry(req.Messages)
 }
 
 // carriesChatOnlyFields reports whether a message, part or tool call has
@@ -145,30 +194,16 @@ func carriesChatOnlyFields(fields core.UnknownJSONFields, assistantMessage bool)
 	return !fields.Without(core.ExtraContentField).IsEmpty()
 }
 
-// sentEffort returns the reasoning effort OpenAI is sent for req on either
-// route: the requested one as the model takes it, or "" when req names no
-// effort.
-func sentEffort(req *core.ChatRequest) string {
-	effort := requestedEffort(req)
-	if effort == "" {
+// sentEffortWithContext returns the reasoning effort OpenAI is sent for req on
+// either route: the requested one as the model takes it, or "" when req names
+// no effort.
+func sentEffortWithContext(ctx context.Context, req *core.ChatRequest) string {
+	traits := core.ResolveModelTraits(ctx, "openai", req.Model)
+	effort := providers.EffectiveChatEffort(ctx, req, traits)
+	if effort == "" || traits.ThinkingMode == core.ThinkingUnsupported {
 		return ""
 	}
-	return supportedEffort(req.Model, effort)
-}
-
-// requestedEffort returns the reasoning effort the caller asked for, from the
-// nested reasoning object or the flat reasoning_effort member.
-func requestedEffort(req *core.ChatRequest) string {
-	if req.Reasoning != nil {
-		if effort := strings.TrimSpace(req.Reasoning.Effort); effort != "" {
-			return effort
-		}
-	}
-	var effort string
-	if raw := req.ExtraFields.Lookup("reasoning_effort"); len(raw) > 0 && json.Unmarshal(raw, &effort) == nil {
-		return strings.TrimSpace(effort)
-	}
-	return ""
+	return supportedEffortFromTraits(traits, effort)
 }
 
 // hasContentChatCannotCarry reports whether any message holds content Chat
@@ -198,6 +233,10 @@ func hasContentChatCannotCarry(messages []core.Message) bool {
 // The request is not stored on OpenAI's side (store: false), matching Chat
 // Completions, unless the caller set store.
 func chatToResponsesRequest(req *core.ChatRequest) (*core.ResponsesRequest, error) {
+	return chatToResponsesRequestWithContext(context.Background(), req)
+}
+
+func chatToResponsesRequestWithContext(ctx context.Context, req *core.ChatRequest) (*core.ResponsesRequest, error) {
 	if !req.ExtraFields.Without(append(chatPassthroughFields, chatMappedFields...)...).IsEmpty() {
 		return nil, errNotTranslatable
 	}
@@ -213,21 +252,22 @@ func chatToResponsesRequest(req *core.ChatRequest) (*core.ResponsesRequest, erro
 	if err != nil {
 		return nil, err
 	}
+	traits := core.ResolveModelTraits(ctx, "openai", req.Model)
 	out := &core.ResponsesRequest{
 		Model:             req.Model,
 		Input:             input,
 		Tools:             tools,
 		ToolChoice:        toolChoice,
 		ParallelToolCalls: req.ParallelToolCalls,
-		Temperature:       samplingForResponses(req, req.Temperature),
-		TopP:              samplingForResponses(req, req.TopP),
+		Temperature:       samplingForResponsesTraits(ctx, traits, req, req.Temperature),
+		TopP:              samplingForResponsesTraits(ctx, traits, req, req.TopP),
 		MaxOutputTokens:   req.MaxTokens,
 		Stream:            req.Stream,
 		User:              req.User,
 		ServiceTier:       req.ServiceTier,
 		Store:             new(false),
 	}
-	if err := applyMappedChatFields(out, req); err != nil {
+	if err := applyMappedChatFields(ctx, traits, out, req); err != nil {
 		return nil, err
 	}
 	passthrough := map[string]json.RawMessage{}
@@ -254,15 +294,25 @@ func chatToResponsesRequest(req *core.ChatRequest) (*core.ResponsesRequest, erro
 // model accepts it, as the chat path does: always for non-reasoning models,
 // and for reasoning models only with reasoning turned off.
 func samplingForResponses(req *core.ChatRequest, value *float64) *float64 {
-	if isReasoningChatModel(req.Model) && !reasoningOff(supportedEffort(req.Model, requestedEffort(req))) {
+	traits := core.CompileModelRuntimeTraits("openai", req.Model, nil)
+	return samplingForResponsesTraits(context.Background(), traits, req, value)
+}
+
+func samplingForResponsesTraits(ctx context.Context, traits core.ModelRuntimeTraits, req *core.ChatRequest, value *float64) *float64 {
+	switch traits.Sampling {
+	case core.SamplingNone:
 		return nil
+	case core.SamplingWhenReasoningOff:
+		if !reasoningOff(supportedEffortFromTraits(traits, providers.EffectiveChatEffort(ctx, req, traits))) {
+			return nil
+		}
 	}
 	return value
 }
 
 // applyMappedChatFields sets the Responses fields that chat members map onto:
 // the token limit, reasoning effort, and text verbosity and format.
-func applyMappedChatFields(out *core.ResponsesRequest, req *core.ChatRequest) error {
+func applyMappedChatFields(ctx context.Context, traits core.ModelRuntimeTraits, out *core.ResponsesRequest, req *core.ChatRequest) error {
 	if raw := req.ExtraFields.Lookup("max_completion_tokens"); len(raw) > 0 {
 		var limit int
 		if err := json.Unmarshal(raw, &limit); err != nil {
@@ -274,8 +324,8 @@ func applyMappedChatFields(out *core.ResponsesRequest, req *core.ChatRequest) er
 	if req.Reasoning != nil {
 		summary = strings.TrimSpace(req.Reasoning.Summary)
 	}
-	if effort := requestedEffort(req); effort != "" {
-		reasoning := &core.Reasoning{Effort: supportedEffort(req.Model, effort)}
+	if effort := providers.EffectiveChatEffort(ctx, req, traits); effort != "" && traits.ThinkingMode != core.ThinkingUnsupported {
+		reasoning := &core.Reasoning{Effort: supportedEffortFromTraits(traits, effort)}
 		// The Responses API emits reasoning summaries only on request; without
 		// one the chat rendering has no reasoning text to surface. A summary
 		// the client asked for is kept.
@@ -286,7 +336,7 @@ func applyMappedChatFields(out *core.ResponsesRequest, req *core.ChatRequest) er
 			}
 		}
 		out.Reasoning = reasoning
-	} else if summary != "" && isReasoningChatModel(req.Model) {
+	} else if summary != "" && isReasoningChatTraits(traits) {
 		// A summary alone runs at the model's default effort.
 		out.Reasoning = &core.Reasoning{Summary: summary}
 	}
