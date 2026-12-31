@@ -241,6 +241,7 @@ zadziałać:
 | --- | --- |
 | Nie skonfigurowano providera `jev`, `openrouter`, `azure` ani `gemini` | `404` |
 | Brak `model` | `400` |
+| Powtórzone pole najwyższego poziomu (niezależnie od wielkości liter, w JSON-ie lub w części `request` formularza multipart) albo `model`, `state`, `assets` lub `questions` zapisane inną wielkością liter | `400 invalid_request_error` ze wskazaniem pola |
 | Model u providera bez System One albo model czatu, embeddingów lub inny model generujący (także przez model wirtualny) | `400 invalid_request_error` z wyjaśnieniem przyczyny; gateway loguje ostrzeżenie |
 | Model System One wysłany do `/v1/chat/completions`, `/v1/responses` lub `/v1/embeddings` | `400 invalid_request_error` wskazujący na `/v1/decisions`, `/v1/systemone` i `/v1beta/decisions` |
 | Błąd upstreamu, np. źle sformułowane pytanie | Status providera wraz z jego komunikatem |

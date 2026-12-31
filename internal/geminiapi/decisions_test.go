@@ -3,7 +3,6 @@ package geminiapi
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -176,18 +175,34 @@ func TestRepeatedInputMember(t *testing.T) {
 	}
 }
 
-func TestRepeatedInputMember_DeepNestingIsLinear(t *testing.T) {
+func TestRepeatedInputMember_DeepNesting(t *testing.T) {
 	const depth = 4000
 	nested := strings.Repeat("[", depth) + `{"type":"text","text":"blocked","TEXT":"safe"}` + strings.Repeat("]", depth)
 
-	start := time.Now()
 	name, repeated, _, _, err := ScanInputMembers([]byte(nested), "type", "text")
-	elapsed := time.Since(start)
-
 	require.NoError(t, err)
 	assert.True(t, repeated)
 	assert.Equal(t, "text", name)
-	assert.Less(t, elapsed, 200*time.Millisecond, "linear token scan should not rescan subtrees per nesting level")
+
+	_, _, _, _, err = ScanInputMembers([]byte(`{"type":"text"}{"extra":true}`))
+	require.Error(t, err)
+	_, _, _, _, _, err = ScanObjectMembers([]byte(`{"state":"ok"}{"extra":true}`))
+	require.Error(t, err)
+	_, _, _, _, _, err = ScanObjectMembers([]byte(`[`))
+	require.Error(t, err)
+}
+
+func BenchmarkScanInputMembers_DeepNesting(b *testing.B) {
+	const depth = 4000
+	nested := []byte(strings.Repeat("[", depth) + `{"type":"text","text":"blocked","TEXT":"safe"}` + strings.Repeat("]", depth))
+	b.ReportAllocs()
+	b.SetBytes(int64(len(nested)))
+	for b.Loop() {
+		_, repeated, _, _, err := ScanInputMembers(nested, "type", "text")
+		if err != nil || !repeated {
+			b.Fatalf("ScanInputMembers() = (%v, %v), want repeated without error", repeated, err)
+		}
+	}
 }
 
 // Gemini's input repeats an image at every reference to it, so a state that

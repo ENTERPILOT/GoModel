@@ -187,6 +187,7 @@ virtual_models:
 | No `openai`, `jev`, `openrouter`, `azure`, or `gemini` provider configured | `404` |
 | A chat model on OpenRouter or Gemini | `400 invalid_request_error`: only their decision models answer Decisions |
 | `model` missing | `400` |
+| A repeated top-level or `input` item member (in any case), or `model`, `input`, `questions`, or an `input` item field (`type`, `role`, `content`, `text`, `image_url`, `url`) spelled in another case | `400 invalid_request_error` naming the field |
 | Model on a provider without a Decisions API (including through a virtual model) | `400 invalid_request_error`; the gateway logs a warning |
 | An image sent to a text-only model (Kev), an image link or a non-PNG/JPEG image sent to a `jev` model, or another request System One cannot express | `400 invalid_request_error` naming the field |
 | Upstream error | The provider's status, with its message |

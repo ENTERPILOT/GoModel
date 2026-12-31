@@ -158,7 +158,7 @@ curl -s "https://your-gateway/v1beta/decisions" \
 }
 ```
 
-网关会解析 `model`（包括[虚拟模型](/zh/features/virtual-models)），应用调用方的允许列表、速率限制和预算，对 `input` 运行提示词[护栏](/zh/advanced/guardrails)，通过精确[响应缓存](/zh/features/cache)响应相同的请求，在出现可用性错误时故障转移到下一个目标，并以实际作答的模型记录请求日志条目（请求类型为 **Decisions**）和用量。用量按该模型自身的费率计算成本。
+网关会解析 `model`（包括[虚拟模型](/zh/features/virtual-models)），应用调用方的允许列表、速率限制和预算，对 `input` 运行提示词[护栏](/zh/advanced/guardrails)，通过精确[响应缓存](/zh/features/cache)响应相同的请求，在出现可用性错误时故障转移到下一个目标，并以实际作答的模型记录请求日志条目（请求类型为 **Decisions**）和用量。用量按该模型自身的费率计算成本。如果请求在顶层或 `input` 块中存在重复成员（不区分大小写），或者 `model`、`input`、`questions` 以及 `input` 块字段（`type`、`text`、`data`、`uri`、`mime_type`）使用了非小写拼写，则会在运行护栏或转发之前以 `400`（`INVALID_ARGUMENT`）拒绝。
 
 `gemini-decision-1` 可以读取 Google 文档中列出的所有输入块：文本、图片、音频、视频和 PDF 文档。System One 模型收到的是转换后的请求，并存在以下限制：
 

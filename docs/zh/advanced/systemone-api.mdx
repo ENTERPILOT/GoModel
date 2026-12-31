@@ -169,6 +169,7 @@ One 的调用方期望得到类型化的回答，而不是文本。
 | --- | --- |
 | 未配置 `jev`、`openrouter`、`azure` 或 `gemini` 提供商 | `404` |
 | 缺少 `model` | `400` |
+| 顶层存在重复成员（不区分大小写，无论是 JSON 还是 multipart 的 `request` 部分），或 `model`、`state`、`assets`、`questions` 使用了非小写拼写 | `400 invalid_request_error`，并指明相应字段 |
 | 模型所在的提供商不支持 System One，或者是聊天、嵌入或其他生成类模型（包括通过虚拟模型） | `400 invalid_request_error` 并说明原因；网关会输出一条警告 |
 | System One 模型被发送到 `/v1/chat/completions`、`/v1/responses` 或 `/v1/embeddings` | `400 invalid_request_error`，并指向 `/v1/decisions`、`/v1/systemone` 和 `/v1beta/decisions` |
 | 上游错误，例如格式错误的问题 | 提供商的状态码及其消息 |
