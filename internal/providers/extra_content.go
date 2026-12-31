@@ -2,6 +2,7 @@ package providers
 
 import (
 	"bytes"
+	"context"
 	"maps"
 	"slices"
 	"unsafe"
@@ -27,16 +28,14 @@ func extraContentVendorFor(providerType string) string {
 }
 
 // routeExtraContentVendor returns the extra_content vendor a resolved route owns:
-// the selected provider when it implements ModelExtraContentVendorResolver, else the provider-type default.
+// the selected provider when it implements ModelExtraContentVendorContextResolver
+// or ModelExtraContentVendorResolver, else the provider-type default.
 func routeExtraContentVendor(route resolvedRoute) string {
+	if ctxResolver, ok := route.provider.(core.ModelExtraContentVendorContextResolver); ok {
+		return ctxResolver.ExtraContentVendorWithContext(routeContext(context.Background(), route), route.selector.Model)
+	}
 	if resolver, ok := route.provider.(core.ModelExtraContentVendorResolver); ok {
-		if vendor := resolver.ExtraContentVendor(route.selector.Model); vendor != "" {
-			return vendor
-		}
-		if route.info != nil && route.info.Traits.Has(core.TraitSupportsMessagesEndpoint) {
-			return core.ExtraContentVendorAnthropic
-		}
-		return ""
+		return resolver.ExtraContentVendor(route.selector.Model)
 	}
 	return extraContentVendorFor(route.providerType)
 }

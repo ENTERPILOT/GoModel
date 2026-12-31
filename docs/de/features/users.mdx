@@ -191,13 +191,14 @@ Ein abgelehnter Request erhält `400` mit dem Code `model_access_denied`.
 
 ## Request-Policy
 
-Ein Knoten kann außerdem die Requests unter ihm formen. Alle drei Felder sind
-standardmäßig leer; solange keines gesetzt ist, ändert sich nichts:
+Ein Knoten kann außerdem die Requests unter ihm formen. Alle Policy-Felder sind
+standardmäßig leer (bzw. `false`); solange keines gesetzt ist, ändert sich nichts:
 
 | Feld                   | Wirkung                                                  | Vererbung                        |
 | ---------------------- | -------------------------------------------------------- | -------------------------------- |
 | `default_model`        | bedient einen Request, der weder `model` noch `provider` nennt | der nächstgelegene Pfad gewinnt  |
 | `max_reasoning_effort` | senkt einen höheren Reasoning-Effort auf diese Stufe     | die niedrigste Obergrenze gilt   |
+| `cap_default_reasoning_effort` | begrenzt bei `true` auch das implizite Standard-Reasoning von Default-on- und Always-on-Modellen auf `max_reasoning_effort`, wenn der Request kein Reasoning angibt | `true` auf einem Vorfahren aktiviert es |
 | `max_output_tokens`    | senkt ein höheres Ausgabe-Token-Limit auf diesen Wert und setzt ihn bei einem Request ohne Limit | die niedrigste Obergrenze gilt   |
 
 ```yaml

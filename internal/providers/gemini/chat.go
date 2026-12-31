@@ -33,11 +33,18 @@ func adaptChatRequestWithContext(ctx context.Context, req *core.ChatRequest) (*c
 	traits := core.ResolveModelTraits(ctx, "gemini", req.Model)
 	maxStops := maxStopSequences
 	if traits.MaxStopSequences > 0 {
-		maxStops = int(traits.MaxStopSequences)
+		maxStops = min(int(traits.MaxStopSequences), maxStopSequences)
 	}
-	req, err := providers.CapStopSequences(req, maxStops)
-	if err != nil {
-		return nil, err
+	if traits.StopSequences == core.StopSequencesUnsupported {
+		adapted := *req
+		adapted.ExtraFields = adapted.ExtraFields.Without("stop")
+		req = &adapted
+	} else {
+		var err error
+		req, err = providers.CapStopSequences(req, maxStops)
+		if err != nil {
+			return nil, err
+		}
 	}
 	adapted := *req
 	adapted.ExtraFields = req.ExtraFields.Without(googleCompatRejectedFields...)
@@ -60,23 +67,32 @@ func adaptChatRequestWithContext(ctx context.Context, req *core.ChatRequest) (*c
 		// Non-thinking models (e.g. Gemma) reject every reasoning_effort value.
 		return providers.DropAllChatReasoning(&adapted), nil
 	}
-	return providers.AdaptReasoningEffortRequest(&adapted, compatReasoningEffortFromTraits(traits, effort))
+	mapped, keep := compatReasoningEffortWithKeep(traits, effort)
+	if !keep {
+		return providers.DropAllChatReasoning(&adapted), nil
+	}
+	return providers.AdaptReasoningEffortRequest(&adapted, mapped)
 }
 
 // compatReasoningEffort clamps reasoning_effort the way the native path does
 // according to ModelRuntimeTraits.
 func compatReasoningEffort(model, effort string) string {
-	return compatReasoningEffortFromTraits(core.CompileModelRuntimeTraits("gemini", model, nil), effort)
-}
-
-func compatReasoningEffortFromTraits(traits core.ModelRuntimeTraits, effort string) string {
-	if traits.ThinkingStyle != core.ThinkingStyleLevel {
+	mapped, keep := compatReasoningEffortWithKeep(core.CompileModelRuntimeTraits("gemini", model, nil), effort)
+	if !keep {
 		return effort
 	}
-	if mapped, keep := traits.ClampEffort(effort); keep {
-		return mapped
+	return mapped
+}
+
+func compatReasoningEffortWithKeep(traits core.ModelRuntimeTraits, effort string) (string, bool) {
+	if traits.ThinkingMode == core.ThinkingOnDemand &&
+		(strings.EqualFold(strings.TrimSpace(effort), "none") || strings.EqualFold(strings.TrimSpace(effort), "off")) {
+		return "", false
 	}
-	return effort
+	if traits.ThinkingStyle != core.ThinkingStyleLevel {
+		return effort, true
+	}
+	return traits.ClampEffort(effort)
 }
 
 // withCompatThoughtSignatures gives the unsigned assistant function calls of a

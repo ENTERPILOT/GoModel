@@ -113,30 +113,30 @@ type ProviderEntry struct {
 
 // ModelEntry represents a model in the registry.
 type ModelEntry struct {
-	DisplayName           string                 `json:"display_name"`
-	Description           *string                `json:"description"`
-	OwnedBy               *string                `json:"owned_by"`
-	Family                *string                `json:"family"`
-	ReleaseDate           *string                `json:"release_date"`
-	DeprecationDate       *string                `json:"deprecation_date"`
-	Tags                  []string               `json:"tags"`
-	Modes                 []string               `json:"modes"`
-	SourceURL             *string                `json:"source_url"`
-	Modalities            *Modalities            `json:"modalities"`
-	Capabilities          map[string]bool        `json:"capabilities"`
-	Behavior              *core.ModelBehavior    `json:"behavior"`
-	ContextWindow         *int                   `json:"context_window"`
-	MaxOutputTokens       *int                   `json:"max_output_tokens"`
-	MaxImagesPerRequest   *int                   `json:"max_images_per_request"`
-	MaxVideosPerRequest   *int                   `json:"max_videos_per_request"`
-	MaxAudioPerRequest    *int                   `json:"max_audio_per_request"`
-	MaxAudioLengthSeconds *int                   `json:"max_audio_length_seconds"`
-	MaxVideoLengthSeconds *int                   `json:"max_video_length_seconds"`
-	MaxPDFSizeMB          *float64               `json:"max_pdf_size_mb"`
-	OutputVectorSize      *int                   `json:"output_vector_size"`
+	DisplayName           string                  `json:"display_name"`
+	Description           *string                 `json:"description"`
+	OwnedBy               *string                 `json:"owned_by"`
+	Family                *string                 `json:"family"`
+	ReleaseDate           *string                 `json:"release_date"`
+	DeprecationDate       *string                 `json:"deprecation_date"`
+	Tags                  []string                `json:"tags"`
+	Modes                 []string                `json:"modes"`
+	SourceURL             *string                 `json:"source_url"`
+	Modalities            *Modalities             `json:"modalities"`
+	Capabilities          map[string]bool         `json:"capabilities"`
+	Behavior              *core.ModelBehavior     `json:"behavior"`
+	ContextWindow         *int                    `json:"context_window"`
+	MaxOutputTokens       *int                    `json:"max_output_tokens"`
+	MaxImagesPerRequest   *int                    `json:"max_images_per_request"`
+	MaxVideosPerRequest   *int                    `json:"max_videos_per_request"`
+	MaxAudioPerRequest    *int                    `json:"max_audio_per_request"`
+	MaxAudioLengthSeconds *int                    `json:"max_audio_length_seconds"`
+	MaxVideoLengthSeconds *int                    `json:"max_video_length_seconds"`
+	MaxPDFSizeMB          *float64                `json:"max_pdf_size_mb"`
+	OutputVectorSize      *int                    `json:"output_vector_size"`
 	Rankings              map[string]RankingEntry `json:"rankings"`
-	Pricing               *core.ModelPricing     `json:"pricing"`
-	Aliases               []string               `json:"aliases"`
+	Pricing               *core.ModelPricing      `json:"pricing"`
+	Aliases               []string                `json:"aliases"`
 }
 
 // ProviderModelEntry represents a provider-specific model override.

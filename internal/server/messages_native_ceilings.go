@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strconv"
 	"strings"
@@ -19,17 +20,18 @@ import (
 // thinking, by the anthropic provider's own list. A ceiling that allows no
 // thinking then asks a native body for the least the model accepts, as the
 // provider does on the translated pipeline.
-func modelAlwaysThinks(workflow *core.Workflow) bool {
-	return workflow != nil && workflow.Resolution != nil && anthropic.AlwaysThinks(workflow.Resolution.ResolvedSelector.Model)
+func modelAlwaysThinks(ctx context.Context, workflow *core.Workflow) bool {
+	return workflow != nil && workflow.Resolution != nil &&
+		anthropic.AlwaysThinksWithContext(ctx, workflow.Resolution.ResolvedSelector.Model)
 }
 
 // nativeMessagesCeilings returns ceilings as a native body for the model
 // workflow resolved to can carry them: an effort ceiling the model rejects as
 // a level ("xhigh" on Claude Opus 4.6 and Sonnet 4.6) is the next level down
 // it takes, as the anthropic provider sends it on the translated pipeline.
-func nativeMessagesCeilings(workflow *core.Workflow, ceilings requestparams.Ceilings) requestparams.Ceilings {
+func nativeMessagesCeilings(ctx context.Context, workflow *core.Workflow, ceilings requestparams.Ceilings) requestparams.Ceilings {
 	if workflow != nil && workflow.Resolution != nil {
-		ceilings.ReasoningEffort = anthropic.SupportedEffort(workflow.Resolution.ResolvedSelector.Model, ceilings.ReasoningEffort)
+		ceilings.ReasoningEffort = anthropic.SupportedEffortWithContext(ctx, workflow.Resolution.ResolvedSelector.Model, ceilings.ReasoningEffort)
 	}
 	return ceilings
 }

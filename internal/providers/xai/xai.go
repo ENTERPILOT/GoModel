@@ -220,20 +220,49 @@ func adaptResponsesRequestWithContext(ctx context.Context, req *core.ResponsesRe
 			"model", req.Model, "keys", len(req.Metadata))
 		clone().Metadata = nil
 	}
+	traits := core.ResolveModelTraits(ctx, "xai", req.Model)
+	if traits.ThinkingMode == core.ThinkingUnsupported {
+		if req.Reasoning != nil {
+			clone().Reasoning = nil
+		}
+		return adapted
+	}
+	ceilings := core.RequestCeilingsFromContext(ctx)
+	effort := ""
 	if req.Reasoning != nil {
-		traits := core.ResolveModelTraits(ctx, "xai", req.Model)
-		effort := strings.TrimSpace(req.Reasoning.Effort)
-		if effort == "" {
-			if req.Reasoning.Summary == "" {
+		effort = strings.TrimSpace(req.Reasoning.Effort)
+	}
+	if effort != "" {
+		if mapped, keep := traits.ClampEffortWithinCeiling(effort, ceilings.ReasoningEffort); !keep {
+			if req.Reasoning.Summary != "" {
+				clone().Reasoning = &core.Reasoning{Summary: req.Reasoning.Summary}
+			} else {
 				clone().Reasoning = nil
 			}
-		} else if mapped, keep := traits.ClampEffort(effort); !keep {
-			clone().Reasoning = nil
 		} else if mapped != req.Reasoning.Effort {
 			r := *req.Reasoning
 			r.Effort = mapped
 			clone().Reasoning = &r
 		}
+		return adapted
+	}
+	if ceilings.CapDefaultReasoningEffort && ceilings.ReasoningEffort != "" &&
+		(traits.ThinkingMode == core.ThinkingDefaultOn || traits.ThinkingMode == core.ThinkingAlwaysOn) {
+		ceilingRank := core.EffortRankIndex(ceilings.ReasoningEffort)
+		if ceilingRank >= 0 && (traits.DefaultEffortRank < 0 || int(traits.DefaultEffortRank) > ceilingRank) {
+			if mapped, keep := traits.ClampEffortWithinCeiling(ceilings.ReasoningEffort, ceilings.ReasoningEffort); keep {
+				var r core.Reasoning
+				if req.Reasoning != nil {
+					r = *req.Reasoning
+				}
+				r.Effort = mapped
+				clone().Reasoning = &r
+				return adapted
+			}
+		}
+	}
+	if req.Reasoning != nil && req.Reasoning.Summary == "" {
+		clone().Reasoning = nil
 	}
 	return adapted
 }

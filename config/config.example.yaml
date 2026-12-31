@@ -152,7 +152,7 @@ models:
 # rows with the same path and are read-only in the dashboard. The USERS env var
 # (a JSON array) merges over this list and wins per path.
 # A node may also set a request policy that everything below it inherits; all
-# three are unset by default:
+# settings are unset (or false) by default:
 #   default_model         serves chat, Responses, and Messages requests that
 #                         name neither a model nor a provider; the default is
 #                         a model or a virtual model, and the nearest path that

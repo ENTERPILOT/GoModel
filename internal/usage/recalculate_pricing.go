@@ -50,11 +50,11 @@ type recalculationEntry struct {
 	ID string
 	// Timestamp selects the time-of-day pricing window the row fell in; a zero
 	// value prices the row at the base (standard) rates.
-	Timestamp          time.Time
-	Model              string
-	Provider           string
-	ProviderName       string
-	Endpoint           string
+	Timestamp            time.Time
+	Model                string
+	Provider             string
+	ProviderName         string
+	Endpoint             string
 	InputTokens          int
 	OutputTokens         int
 	TotalTokens          int
@@ -153,11 +153,11 @@ func recalculateEntryCosts(entry recalculationEntry, resolver PricingResolver) r
 			entry.RewriteTokensSaved,
 		),
 		RoutingCostSaved: recalculatedRoutingSaved,
-		BilledCost:     entryBilledCost(entry, result.TotalCost),
-		KeepBilledCost: !entry.Billing.Enabled,
-		CostSource:     result.Source,
-		Caveat:         caveat,
-		HasPricing:     result.TotalCost != nil || result.InputCost != nil || result.OutputCost != nil,
+		BilledCost:       entryBilledCost(entry, result.TotalCost),
+		KeepBilledCost:   !entry.Billing.Enabled,
+		CostSource:       result.Source,
+		Caveat:           caveat,
+		HasPricing:       result.TotalCost != nil || result.InputCost != nil || result.OutputCost != nil,
 	}
 }
 

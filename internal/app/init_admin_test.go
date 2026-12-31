@@ -80,9 +80,11 @@ func (e *captureRouteEngine) ValidateConfig(map[string]any, []map[string]any) er
 func (e *captureRouteEngine) Route(context.Context, ext.RouteContext) (ext.RoutePlan, bool) {
 	return ext.RoutePlan{}, false
 }
-func (e *captureRouteEngine) OnAttemptStart(t ext.RouteTarget)             { e.starts = append(e.starts, t) }
-func (e *captureRouteEngine) OnAttemptHeader(o ext.AttemptHeaderOutcome)   { e.headers = append(e.headers, o) }
-func (e *captureRouteEngine) OnStreamClose(o ext.StreamCloseOutcome)       { e.closes = append(e.closes, o) }
+func (e *captureRouteEngine) OnAttemptStart(t ext.RouteTarget) { e.starts = append(e.starts, t) }
+func (e *captureRouteEngine) OnAttemptHeader(o ext.AttemptHeaderOutcome) {
+	e.headers = append(e.headers, o)
+}
+func (e *captureRouteEngine) OnStreamClose(o ext.StreamCloseOutcome) { e.closes = append(e.closes, o) }
 
 func TestRouteEngineHooks_IgnoresNonModelTrafficAndPrefersOwnerSource(t *testing.T) {
 	eng := &captureRouteEngine{}

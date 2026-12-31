@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/enterpilot/gomodel/internal/core"
@@ -64,13 +65,13 @@ func (p *Provider) ListVoices(ctx context.Context, req *core.AudioVoicesRequest)
 // all of them for other speech models (TraitSupportsAudioSpeech), and nil for
 // any other model.
 func builtinVoicesWithContext(ctx context.Context, model string) []core.AudioVoice {
+	if meta := core.ModelMetadataFromContext(ctx); meta != nil && len(meta.Modes) > 0 && !slices.Contains(meta.Modes, "audio_speech") {
+		return nil
+	}
 	m := strings.ToLower(strings.TrimSpace(model))
 	legacyOnly := m == "tts-1" || strings.HasPrefix(m, "tts-1-")
 	traits := core.ResolveModelTraits(ctx, "openai", model)
 	if !legacyOnly && !traits.Has(core.TraitSupportsAudioSpeech) {
-		return nil
-	}
-	if meta := core.ModelMetadataFromContext(ctx); meta != nil && len(meta.Modes) > 0 && !traits.Has(core.TraitSupportsAudioSpeech) {
 		return nil
 	}
 	voices := make([]core.AudioVoice, 0, len(openAIVoices))

@@ -74,18 +74,28 @@ func isReasoningChatModel(model string) bool {
 	return isReasoningChatTraits(core.CompileModelRuntimeTraits("openai", model, nil))
 }
 
-// adaptForReasoningChat rewrites a ChatRequest body for OpenAI reasoning chat
-// models, mapping max_tokens -> max_completion_tokens and dropping temperature
-// and top_p, which they reject unless reasoning is off (reasoning_effort
-// "none"), while preserving all unknown top-level JSON fields. It works on the typed
-// request directly so the body is marshaled only once, by the HTTP client.
-func adaptForReasoningChat(req *core.ChatRequest) (any, error) {
+// adaptChatBodyForTraits rewrites a ChatRequest body according to the target
+// model's independently configured SamplingPolicy and TraitUsesMaxCompletionTokens.
+func adaptChatBodyForTraits(traits core.ModelRuntimeTraits, req *core.ChatRequest) (any, error) {
+	dropSampling := false
+	switch traits.Sampling {
+	case core.SamplingNone:
+		dropSampling = req.Temperature != nil || req.TopP != nil
+	case core.SamplingWhenReasoningOff:
+		eff := flatEffort(req)
+		reasoningInactive := reasoningOff(eff) || (eff == "" && traits.ThinkingMode == core.ThinkingOnDemand)
+		dropSampling = !reasoningInactive && (req.Temperature != nil || req.TopP != nil)
+	}
+	mapMaxTokens := traits.Has(core.TraitUsesMaxCompletionTokens) && req.MaxTokens != nil
+	if !dropSampling && !mapMaxTokens {
+		return req, nil
+	}
 	adapted := *req
-	if !reasoningOff(flatEffort(req)) {
+	if dropSampling {
 		adapted.Temperature = nil
 		adapted.TopP = nil
 	}
-	if req.MaxTokens != nil {
+	if mapMaxTokens {
 		adapted.MaxTokens = nil
 		extra, err := core.MergeUnknownJSONFields(req.ExtraFields, map[string]json.RawMessage{
 			"max_completion_tokens": json.RawMessage(strconv.Itoa(*req.MaxTokens)),
@@ -123,7 +133,8 @@ func adaptChatRequestWithContext(ctx context.Context, req *core.ChatRequest) (*c
 	req = adaptInlineFiles(req)
 	explicitEffort := providers.RequestedChatEffort(req)
 	if explicitEffort == "" && len(req.Tools) > 0 &&
-		traits.Has(core.TraitChatToolsRequireNoReasoning) && traits.ThinkingMode != core.ThinkingAlwaysOn {
+		traits.Has(core.TraitChatToolsRequireNoReasoning) && traits.ThinkingMode != core.ThinkingAlwaysOn &&
+		!req.ExtraFields.HasAny("reasoning_effort") {
 		return providers.AdaptReasoningEffortRequest(req, "none")
 	}
 	effort := providers.EffectiveChatEffort(ctx, req, traits)
@@ -133,10 +144,10 @@ func adaptChatRequestWithContext(ctx context.Context, req *core.ChatRequest) (*c
 		}
 		return req, nil
 	}
-	if traits.ThinkingMode == core.ThinkingUnsupported {
+	mapped, keep := supportedEffortWithKeep(traits, effort)
+	if !keep {
 		return providers.DropAllChatReasoning(req), nil
 	}
-	mapped := supportedEffortFromTraits(traits, effort)
 	if req.Reasoning == nil && req.ExtraFields.Lookup("reasoning_effort") != nil && mapped == effort {
 		return req, nil
 	}
@@ -145,8 +156,5 @@ func adaptChatRequestWithContext(ctx context.Context, req *core.ChatRequest) (*c
 
 func chatRequestBodyWithContext(ctx context.Context, req *core.ChatRequest) (any, error) {
 	traits := core.ResolveModelTraits(ctx, "openai", req.Model)
-	if isReasoningChatTraits(traits) {
-		return adaptForReasoningChat(req)
-	}
-	return req, nil
+	return adaptChatBodyForTraits(traits, req)
 }

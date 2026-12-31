@@ -56,9 +56,9 @@ type messagesProvider interface {
 // canonical OpenAI-shaped response, so callers see one consistent surface.
 type Provider struct {
 	*openai.ChatCompatible
-	messages        messagesProvider
-	messagesModels  map[string]struct{}
-	hasEnvOverride  bool
+	messages       messagesProvider
+	messagesModels map[string]struct{}
+	hasEnvOverride bool
 	// headers yields the session/client identification headers (session.go).
 	// Typed requests receive them through the ChatCompatible and Anthropic
 	// hooks; Passthrough merges them under the caller's opaque headers.
@@ -150,7 +150,13 @@ func (p *Provider) usesMessagesWithContext(ctx context.Context, model string) bo
 
 // ExtraContentVendor keeps Anthropic replay state only for /messages models.
 func (p *Provider) ExtraContentVendor(model string) string {
-	if p.usesMessages(model) {
+	return p.ExtraContentVendorWithContext(context.Background(), model)
+}
+
+// ExtraContentVendorWithContext keeps Anthropic replay state using the exact
+// same /messages routing decision (including OPENCODE_GO_MESSAGES_MODELS).
+func (p *Provider) ExtraContentVendorWithContext(ctx context.Context, model string) string {
+	if p.usesMessagesWithContext(ctx, model) {
 		return core.ExtraContentVendorAnthropic
 	}
 	return ""

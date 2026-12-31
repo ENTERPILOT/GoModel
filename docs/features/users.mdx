@@ -179,13 +179,14 @@ A denied request receives `400` with code `model_access_denied`.
 
 ## Request policy
 
-A node can also shape the requests below it. All three fields are unset by
+A node can also shape the requests below it. All policy fields are unset (or `false`) by
 default, so nothing changes until you set one:
 
 | Field                  | Effect                                                         | Inheritance           |
 | ---------------------- | -------------------------------------------------------------- | --------------------- |
 | `default_model`        | serves a request that names neither a `model` nor a `provider` | the nearest path wins |
 | `max_reasoning_effort` | lowers a higher reasoning effort to this level                 | the lowest ceiling wins |
+| `cap_default_reasoning_effort` | when `true`, also caps implicit default reasoning on default-on and always-on models to `max_reasoning_effort` when the request omits reasoning | `true` on any ancestor enables it |
 | `max_output_tokens`    | lowers a higher output token limit to this number, and sets it on a request that sends none | the lowest ceiling wins |
 
 ```yaml

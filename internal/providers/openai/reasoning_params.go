@@ -27,6 +27,21 @@ func supportedEffortFromTraits(traits core.ModelRuntimeTraits, effort string) st
 	return mapped
 }
 
+func supportedEffortWithKeep(traits core.ModelRuntimeTraits, effort string) (string, bool) {
+	trimmed := strings.TrimSpace(effort)
+	if trimmed == "" || traits.ThinkingMode == core.ThinkingUnsupported {
+		return "", false
+	}
+	if traits.ThinkingMode == core.ThinkingOnDemand &&
+		(strings.EqualFold(trimmed, "none") || strings.EqualFold(trimmed, "off")) {
+		return "", false
+	}
+	if traits.AcceptedEfforts == 0 {
+		return trimmed, true
+	}
+	return traits.ClampEffort(trimmed)
+}
+
 // reasoningOff reports whether an effort turns reasoning off, the only case in
 // which OpenAI reasoning models accept temperature and top_p.
 func reasoningOff(effort string) bool {

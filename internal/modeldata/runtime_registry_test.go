@@ -88,7 +88,8 @@ func TestRuntimeRegistrySlimInheritanceAndTraits(t *testing.T) {
 
 	qwenMeta := Resolve(list, "opencode_zen", "qwen3.7-max")
 	require.NotNil(t, qwenMeta)
-	qwenTraits := core.CompileModelRuntimeTraits("opencode_go", "qwen3.7-max", qwenMeta)
+	assert.Equal(t, []string{"/v1/messages"}, qwenMeta.Endpoints)
+	qwenTraits := core.CompileModelRuntimeTraits("custom", "qwen3.7-max", qwenMeta)
 	assert.True(t, qwenTraits.Has(core.TraitSupportsMessagesEndpoint))
 
 	assert.Nil(t, Resolve(list, "openai", "retired-alias"), "disabled provider_models must not resolve")

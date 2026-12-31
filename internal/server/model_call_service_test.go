@@ -32,13 +32,13 @@ type staticRouteEngine struct {
 	plan     ext.RoutePlan
 }
 
-func (e staticRouteEngine) Name() string                                             { return "test-engine" }
-func (e staticRouteEngine) Strategy() string                                         { return e.strategy }
+func (e staticRouteEngine) Name() string                                              { return "test-engine" }
+func (e staticRouteEngine) Strategy() string                                          { return e.strategy }
 func (e staticRouteEngine) ValidateConfig(_ map[string]any, _ []map[string]any) error { return nil }
 func (e staticRouteEngine) Route(_ context.Context, _ ext.RouteContext) (ext.RoutePlan, bool) {
 	return e.plan, true
 }
-func (e staticRouteEngine) OnAttemptStart(_ ext.RouteTarget)          {}
+func (e staticRouteEngine) OnAttemptStart(_ ext.RouteTarget)           {}
 func (e staticRouteEngine) OnAttemptHeader(_ ext.AttemptHeaderOutcome) {}
 func (e staticRouteEngine) OnStreamClose(_ ext.StreamCloseOutcome)     {}
 
@@ -46,9 +46,9 @@ type captureUsageLogger struct {
 	entries []*usage.UsageEntry
 }
 
-func (l *captureUsageLogger) Config() usage.Config            { return usage.Config{Enabled: true} }
-func (l *captureUsageLogger) Write(entry *usage.UsageEntry)   { l.entries = append(l.entries, entry) }
-func (l *captureUsageLogger) Close() error                    { return nil }
+func (l *captureUsageLogger) Config() usage.Config          { return usage.Config{Enabled: true} }
+func (l *captureUsageLogger) Write(entry *usage.UsageEntry) { l.entries = append(l.entries, entry) }
+func (l *captureUsageLogger) Close() error                  { return nil }
 
 type mapPricingResolver map[string]*core.ModelPricing
 
@@ -80,14 +80,14 @@ type countingRouteEngine struct {
 	plan  ext.RoutePlan
 }
 
-func (e *countingRouteEngine) Name() string                                             { return "counting-engine" }
-func (e *countingRouteEngine) Strategy() string                                         { return "intelligent" }
+func (e *countingRouteEngine) Name() string                                              { return "counting-engine" }
+func (e *countingRouteEngine) Strategy() string                                          { return "intelligent" }
 func (e *countingRouteEngine) ValidateConfig(_ map[string]any, _ []map[string]any) error { return nil }
 func (e *countingRouteEngine) Route(_ context.Context, _ ext.RouteContext) (ext.RoutePlan, bool) {
 	e.calls.Add(1)
 	return e.plan, true
 }
-func (e *countingRouteEngine) OnAttemptStart(_ ext.RouteTarget)          {}
+func (e *countingRouteEngine) OnAttemptStart(_ ext.RouteTarget)           {}
 func (e *countingRouteEngine) OnAttemptHeader(_ ext.AttemptHeaderOutcome) {}
 func (e *countingRouteEngine) OnStreamClose(_ ext.StreamCloseOutcome)     {}
 
@@ -345,13 +345,13 @@ func TestApplyRouteResponseHeadersSanitizesUnsafeHeaders(t *testing.T) {
 	dst.Set("Content-Type", "application/json")
 
 	applyRouteResponseHeaders(dst, map[string]string{
-		"X-GoModel-Route-Target": "openai/gpt-4o-mini",
-		"X-Injected-CRLF":        "ok\r\nSet-Cookie: pwn=1",
-		"Bad Header Name":        "ignored",
-		"Content-Type":           "text/html",
-		"Content-Length":         "99999",
-		"Transfer-Encoding":      "chunked",
-		"Set-Cookie":             "session=evil",
+		"X-GoModel-Route-Target":    "openai/gpt-4o-mini",
+		"X-Injected-CRLF":           "ok\r\nSet-Cookie: pwn=1",
+		"Bad Header Name":           "ignored",
+		"Content-Type":              "text/html",
+		"Content-Length":            "99999",
+		"Transfer-Encoding":         "chunked",
+		"Set-Cookie":                "session=evil",
 		"Strict-Transport-Security": "max-age=0",
 	})
 

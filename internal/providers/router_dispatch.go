@@ -82,9 +82,9 @@ func (r *Router) resolvePassthroughProvider(providerType string) (core.Passthrou
 
 func routeContext(ctx context.Context, route resolvedRoute) context.Context {
 	if route.info != nil {
-		return core.WithModelRuntime(ctx, route.info.Model.Metadata, route.info.Traits)
+		return core.WithModelRuntimeFor(ctx, route.providerType, route.selector.Model, route.info.Model.Metadata, route.info.Traits)
 	}
-	return core.WithModelRuntime(ctx, nil, core.CompileModelRuntimeTraits(route.providerType, route.selector.Model, nil))
+	return core.WithModelRuntimeFor(ctx, route.providerType, route.selector.Model, nil, core.CompileModelRuntimeTraits(route.providerType, route.selector.Model, nil))
 }
 
 func routeResolvedModelCall[Req any, Resp any](

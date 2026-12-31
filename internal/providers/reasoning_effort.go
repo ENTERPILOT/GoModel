@@ -119,7 +119,7 @@ func AdaptChatEffortFromTraits(ctx context.Context, req *core.ChatRequest, provi
 	traits := core.ResolveModelTraits(ctx, providerType, req.Model)
 	effort := EffectiveChatEffort(ctx, req, traits)
 	if effort == "" {
-		if req.Reasoning != nil {
+		if req.Reasoning != nil || req.ExtraFields.Lookup(flatReasoningEffortField) != nil {
 			return DropAllChatReasoning(req), traits, nil
 		}
 		return req, traits, nil

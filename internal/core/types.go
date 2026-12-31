@@ -234,9 +234,29 @@ func cloneBoolPtr(v *bool) *bool {
 	return &out
 }
 
+// IsEmpty reports whether b is nil or sets no behavior fields.
+func (b *ModelBehavior) IsEmpty() bool {
+	return b == nil ||
+		(b.ThinkingMode == "" &&
+			b.ThinkingStyle == "" &&
+			len(b.ReasoningEfforts) == 0 &&
+			b.DefaultReasoningEffort == "" &&
+			b.MinThinkingBudget == nil &&
+			b.Sampling == "" &&
+			b.StopSequences == "" &&
+			b.MaxStopSequences == nil &&
+			b.ForcedToolChoice == nil &&
+			b.ChatToolsRequireNoReasoning == nil &&
+			b.UsesMaxCompletionTokens == nil &&
+			b.MidTurnSystemMessages == nil &&
+			b.ReasoningFormatParsed == nil &&
+			b.PromptCacheMinTokens == nil &&
+			b.ExplicitPromptCache == nil)
+}
+
 // Clone returns a deep copy of b.
 func (b *ModelBehavior) Clone() *ModelBehavior {
-	if b == nil {
+	if b.IsEmpty() {
 		return nil
 	}
 	out := *b
@@ -410,19 +430,19 @@ func AllCategories() []ModelCategory {
 
 // ModelPricing holds pricing information for cost calculation.
 type ModelPricing struct {
-	Currency               string   `json:"currency" yaml:"currency"`
-	InputPerMtok           *float64 `json:"input_per_mtok,omitempty" yaml:"input_per_mtok,omitempty"`
-	OutputPerMtok          *float64 `json:"output_per_mtok,omitempty" yaml:"output_per_mtok,omitempty"`
-	CachedInputPerMtok     *float64 `json:"cached_input_per_mtok,omitempty" yaml:"cached_input_per_mtok,omitempty"`
-	CacheWritePerMtok      *float64 `json:"cache_write_per_mtok,omitempty" yaml:"cache_write_per_mtok,omitempty"`
-	CacheWrite1hPerMtok    *float64 `json:"cache_write_1h_per_mtok,omitempty" yaml:"cache_write_1h_per_mtok,omitempty"` // Anthropic 1-hour TTL cache writes; cache_write_per_mtok prices the default 5-minute ones
-	ReasoningOutputPerMtok *float64 `json:"reasoning_output_per_mtok,omitempty" yaml:"reasoning_output_per_mtok,omitempty"`
-	BatchInputPerMtok      *float64 `json:"batch_input_per_mtok,omitempty" yaml:"batch_input_per_mtok,omitempty"`
-	BatchOutputPerMtok     *float64 `json:"batch_output_per_mtok,omitempty" yaml:"batch_output_per_mtok,omitempty"`
-	AudioInputPerMtok        *float64 `json:"audio_input_per_mtok,omitempty" yaml:"audio_input_per_mtok,omitempty"`
-	AudioOutputPerMtok       *float64 `json:"audio_output_per_mtok,omitempty" yaml:"audio_output_per_mtok,omitempty"`
-	InputImagePerMtok        *float64 `json:"input_image_per_mtok,omitempty" yaml:"input_image_per_mtok,omitempty"`
-	CachedInputImagePerMtok  *float64 `json:"cached_input_image_per_mtok,omitempty" yaml:"cached_input_image_per_mtok,omitempty"`
+	Currency                string   `json:"currency" yaml:"currency"`
+	InputPerMtok            *float64 `json:"input_per_mtok,omitempty" yaml:"input_per_mtok,omitempty"`
+	OutputPerMtok           *float64 `json:"output_per_mtok,omitempty" yaml:"output_per_mtok,omitempty"`
+	CachedInputPerMtok      *float64 `json:"cached_input_per_mtok,omitempty" yaml:"cached_input_per_mtok,omitempty"`
+	CacheWritePerMtok       *float64 `json:"cache_write_per_mtok,omitempty" yaml:"cache_write_per_mtok,omitempty"`
+	CacheWrite1hPerMtok     *float64 `json:"cache_write_1h_per_mtok,omitempty" yaml:"cache_write_1h_per_mtok,omitempty"` // Anthropic 1-hour TTL cache writes; cache_write_per_mtok prices the default 5-minute ones
+	ReasoningOutputPerMtok  *float64 `json:"reasoning_output_per_mtok,omitempty" yaml:"reasoning_output_per_mtok,omitempty"`
+	BatchInputPerMtok       *float64 `json:"batch_input_per_mtok,omitempty" yaml:"batch_input_per_mtok,omitempty"`
+	BatchOutputPerMtok      *float64 `json:"batch_output_per_mtok,omitempty" yaml:"batch_output_per_mtok,omitempty"`
+	AudioInputPerMtok       *float64 `json:"audio_input_per_mtok,omitempty" yaml:"audio_input_per_mtok,omitempty"`
+	AudioOutputPerMtok      *float64 `json:"audio_output_per_mtok,omitempty" yaml:"audio_output_per_mtok,omitempty"`
+	InputImagePerMtok       *float64 `json:"input_image_per_mtok,omitempty" yaml:"input_image_per_mtok,omitempty"`
+	CachedInputImagePerMtok *float64 `json:"cached_input_image_per_mtok,omitempty" yaml:"cached_input_image_per_mtok,omitempty"`
 	// OutputImagePerMtok prices generated image tokens, which providers bill at a
 	// different rate from text output (Gemini 3 Pro Image: $120/Mtok image
 	// output versus $12/Mtok text). It is the output rate on the image endpoints.

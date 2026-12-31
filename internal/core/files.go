@@ -122,15 +122,29 @@ type FileContentResponse struct {
 	Data        []byte
 }
 
-// DecodeInlineTextDataURL decodes a base64 data URL with a text/* media type.
+// DecodeInlineTextDataURL decodes a base64 data URL with a text/* media type
+// and UTF-8 (or omitted) charset.
 func DecodeInlineTextDataURL(fileData string) (string, bool) {
-	header, data, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(fileData), "data:"), ",")
-	if !ok || !strings.HasPrefix(strings.ToLower(header), "text/") || !strings.HasSuffix(strings.ToLower(header), ";base64") {
+	trimmed := strings.TrimSpace(fileData)
+	if len(trimmed) < len("data:") || !strings.EqualFold(trimmed[:len("data:")], "data:") {
 		return "", false
+	}
+	header, data, ok := strings.Cut(trimmed[len("data:"):], ",")
+	lowerHeader := strings.ToLower(header)
+	if !ok || !strings.HasPrefix(lowerHeader, "text/") || !strings.HasSuffix(lowerHeader, ";base64") {
+		return "", false
+	}
+	for param := range strings.SplitSeq(lowerHeader, ";") {
+		if cs, found := strings.CutPrefix(strings.TrimSpace(param), "charset="); found && cs != "" && cs != "utf-8" && cs != "utf8" && cs != "us-ascii" {
+			return "", false
+		}
 	}
 	decoded, err := base64.StdEncoding.DecodeString(data)
 	if err != nil {
-		return "", false
+		decoded, err = base64.RawStdEncoding.DecodeString(data)
+		if err != nil {
+			return "", false
+		}
 	}
 	return string(decoded), true
 }

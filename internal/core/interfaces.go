@@ -289,6 +289,12 @@ type ModelExtraContentVendorResolver interface {
 	ExtraContentVendor(model string) string
 }
 
+// ModelExtraContentVendorContextResolver extends ModelExtraContentVendorResolver
+// with request context carrying resolved ModelMetadata and ModelRuntimeTraits.
+type ModelExtraContentVendorContextResolver interface {
+	ExtraContentVendorWithContext(ctx context.Context, model string) string
+}
+
 // AvailabilityChecker is an optional interface for providers that can report
 // backend reachability during startup diagnostics.
 type AvailabilityChecker interface {

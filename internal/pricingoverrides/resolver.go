@@ -67,18 +67,14 @@ func (s *Service) HasModelPricing(model, providerName string) bool {
 		(rawModel != model && s.base.ResolvePricing(rawModel, providerName) != nil)
 }
 
-// ensurePricingCurrency returns base directly (zero allocations) when its
-// currency is already populated, cloning only when an empty currency needs
-// normalization.
+// ensurePricingCurrency returns a defensive copy of base with a populated
+// currency so callers cannot mutate shared catalog pricing structures.
 func ensurePricingCurrency(base *core.ModelPricing) *core.ModelPricing {
 	if base == nil {
 		return nil
 	}
-	if strings.TrimSpace(base.Currency) != "" {
-		return base
-	}
 	cloned := base.Clone()
-	if cloned != nil {
+	if cloned != nil && strings.TrimSpace(cloned.Currency) == "" {
 		cloned.Currency = CurrencyUSD
 	}
 	return cloned

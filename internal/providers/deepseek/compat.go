@@ -82,9 +82,6 @@ func AdaptCompatibilityWithContext(ctx context.Context, req *core.ChatRequest, p
 	if !traits.Has(core.TraitSupportsPDFInput) {
 		adapted = adaptFileParts(adapted, providerName)
 	}
-	if traits.Has(core.TraitSupportsStructuredOutput) {
-		return adapted, nil
-	}
 	return adaptJSONSchemaResponseFormat(adapted, providerName, mode)
 }
 

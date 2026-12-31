@@ -67,6 +67,15 @@ func TestAdaptChatEffortFromTraits_FlatAndNestedParity(t *testing.T) {
 			require.NoError(t, err)
 			assert.Nil(t, adapted.Reasoning)
 			assert.Equal(t, tt.wantEffort, SentEffort(adapted))
+
+			nested := &core.ChatRequest{
+				Model:     tt.req.Model,
+				Reasoning: &core.Reasoning{Effort: "none"},
+			}
+			adaptedNested, _, err := AdaptChatEffortFromTraits(context.Background(), nested, tt.providerType)
+			require.NoError(t, err)
+			assert.Nil(t, adaptedNested.Reasoning)
+			assert.Equal(t, tt.wantEffort, SentEffort(adaptedNested))
 		})
 	}
 }

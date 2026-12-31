@@ -49,7 +49,7 @@ func (p *Provider) CountChatTokens(ctx context.Context, req *core.ChatRequest) (
 	}
 	count := resp.InputTokens
 	traits := core.ResolveModelTraits(ctx, "openai", countedReq.Model)
-	if !viaResponses && len(countedReq.Tools) > 0 && traits.Family == "gpt" && traits.Has(core.TraitUsesMaxCompletionTokens) {
+	if !viaResponses && len(countedReq.Tools) > 0 && traits.Has(core.TraitGPT5PlusChatToolsPreamble) {
 		count += chatToolPreambleTokens
 	}
 	return count, nil

@@ -26,7 +26,7 @@ type CompatibleProviderConfig struct {
 	// HTTPClient overrides the shared default client while retaining the
 	// factory-provided retry, circuit-breaker, and observability settings.
 	// Providers use this for transport-level concerns such as request signing.
-	HTTPClient     *http.Client
+	HTTPClient            *http.Client
 	SetHeaders            func(*http.Request, string)
 	RequestMutator        RequestMutator
 	RequestMutatorContext func(context.Context, *llmclient.Request)
@@ -496,7 +496,7 @@ func (p *CompatibleProvider) streamResponsesOnce(ctx context.Context, req *core.
 	if err != nil {
 		return nil, err
 	}
-	stream, err := p.client.DoStream(ctx, p.prepareRequest(llmclient.Request{
+	stream, err := p.client.DoStream(ctx, p.prepareRequestWithContext(ctx, llmclient.Request{
 		Method:    http.MethodPost,
 		Endpoint:  "/responses",
 		Operation: llmclient.OperationChat,
@@ -661,7 +661,7 @@ func (p *CompatibleProvider) Passthrough(ctx context.Context, req *core.Passthro
 		return nil, core.NewInvalidRequestError("passthrough request is required", nil)
 	}
 
-	resp, err := p.client.DoPassthrough(ctx, p.prepareRequest(llmclient.Request{
+	resp, err := p.client.DoPassthrough(ctx, p.prepareRequestWithContext(ctx, llmclient.Request{
 		Method:          req.Method,
 		Endpoint:        providers.PassthroughEndpoint(req.Endpoint),
 		Operation:       req.Operation,

@@ -46,7 +46,7 @@ func claudeModelWithContext(ctx context.Context, modelID string) (string, bool) 
 		return name, true
 	}
 	traits := core.ResolveModelTraits(ctx, "bedrock", modelID)
-	if traits.Family == "claude" || traits.OwnedBy == "anthropic" {
+	if core.CanonicalFamily(traits.Family) == "claude" || traits.OwnedBy == "anthropic" {
 		return strings.ReplaceAll(core.BareModelID(modelID), ".", "-"), true
 	}
 	return "", false

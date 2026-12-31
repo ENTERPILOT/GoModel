@@ -167,12 +167,18 @@ func (p *Provider) usesMessagesWithContext(ctx context.Context, model string) bo
 		return ok
 	}
 	traits := core.ResolveModelTraits(ctx, "commandcode", model)
-	return traits.Has(core.TraitSupportsMessagesEndpoint) || traits.Family == "claude"
+	return traits.Has(core.TraitSupportsMessagesEndpoint) || core.CanonicalFamily(traits.Family) == "claude"
 }
 
 // ExtraContentVendor keeps Anthropic replay state only for /messages models.
 func (p *Provider) ExtraContentVendor(model string) string {
-	if p.usesMessages(model) {
+	return p.ExtraContentVendorWithContext(context.Background(), model)
+}
+
+// ExtraContentVendorWithContext keeps Anthropic replay state using the exact
+// same /messages routing decision (including COMMANDCODE_MESSAGES_MODELS).
+func (p *Provider) ExtraContentVendorWithContext(ctx context.Context, model string) string {
+	if p.usesMessagesWithContext(ctx, model) {
 		return core.ExtraContentVendorAnthropic
 	}
 	return ""

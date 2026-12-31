@@ -20,11 +20,11 @@ type ResponsesUpstream interface {
 // Completions endpoint to fall back on: a request the translation cannot carry
 // exactly is rejected instead of being sent with fields dropped.
 func ChatViaResponses(ctx context.Context, upstream ResponsesUpstream, req *core.ChatRequest, providerName string) (*core.ChatResponse, error) {
-	req, stops, err := takeStopSequences(req)
+	req, stops, err := takeStopSequencesWithContext(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	responsesReq, err := responsesOnlyRequest(req)
+	responsesReq, err := responsesOnlyRequestWithContext(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -43,11 +43,11 @@ func ChatViaResponses(ctx context.Context, upstream ResponsesUpstream, req *core
 // StreamChatViaResponses is ChatViaResponses for streaming requests: the
 // Responses stream is converted into chat completion chunks.
 func StreamChatViaResponses(ctx context.Context, upstream ResponsesUpstream, req *core.ChatRequest, providerName string) (io.ReadCloser, error) {
-	req, stops, err := takeStopSequences(req)
+	req, stops, err := takeStopSequencesWithContext(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	responsesReq, err := responsesOnlyRequest(req)
+	responsesReq, err := responsesOnlyRequestWithContext(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -63,12 +63,12 @@ func StreamChatViaResponses(ctx context.Context, upstream ResponsesUpstream, req
 	return stream, nil
 }
 
-// responsesOnlyRequest translates a chat request for a Responses-only model.
-func responsesOnlyRequest(req *core.ChatRequest) (*core.ResponsesRequest, error) {
+// responsesOnlyRequestWithContext translates a chat request for a Responses-only model.
+func responsesOnlyRequestWithContext(ctx context.Context, req *core.ChatRequest) (*core.ResponsesRequest, error) {
 	if req == nil {
 		return nil, core.NewInvalidRequestError("chat request is required", nil)
 	}
-	out, err := chatToResponsesRequest(req)
+	out, err := chatToResponsesRequestWithContext(ctx, req)
 	if err != nil {
 		return nil, core.NewInvalidRequestError(
 			"model "+req.Model+" is served only through the Responses API and this chat request cannot be translated to it exactly; send it to /v1/responses instead",

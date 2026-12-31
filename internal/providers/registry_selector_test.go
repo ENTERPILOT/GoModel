@@ -107,6 +107,7 @@ func newSlashModelRegistry() *ModelRegistry {
 		},
 	}
 	registry.publishFilteredInventoryLocked()
+	registry.invalidateSortedCaches()
 	return registry
 }
 

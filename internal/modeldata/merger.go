@@ -218,7 +218,7 @@ func selectAliasModelRef(list *ModelList, providerType string, targets []aliasTa
 	if providerType != "" {
 		withProviderOverride := make([]string, 0, len(bestRefs))
 		for _, modelRef := range bestRefs {
-			if _, ok := list.ProviderModels[providerType+"/"+modelRef]; ok {
+			if entry, ok := list.ProviderModels[providerType+"/"+modelRef]; ok && entry.Enabled {
 				withProviderOverride = append(withProviderOverride, modelRef)
 			}
 		}

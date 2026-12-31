@@ -870,14 +870,24 @@ func geminiGenerationConfigWithContext(ctx context.Context, req *core.ChatReques
 			cfg["maxOutputTokens"] = maxTokens
 		}
 	}
-	if traits.Sampling != core.SamplingNone {
+	effectiveEffort := providers.EffectiveChatEffort(ctx, req, traits)
+	allowSampling := traits.Sampling != core.SamplingNone
+	if traits.Sampling == core.SamplingWhenReasoningOff {
+		allowSampling = strings.EqualFold(effectiveEffort, "none") ||
+			strings.EqualFold(effectiveEffort, "off") ||
+			(effectiveEffort == "" && traits.ThinkingMode == core.ThinkingOnDemand)
+	}
+	if allowSampling {
 		if req.Temperature != nil {
 			cfg["temperature"] = *req.Temperature
 		}
 		if req.TopP != nil {
 			cfg["topP"] = *req.TopP
-		} else {
+		} else if traits.Sampling != core.SamplingExclusiveTempTopP || req.Temperature == nil {
 			copyJSONNumber(req.ExtraFields.Lookup("top_p"), cfg, "topP")
+		}
+		if traits.Sampling == core.SamplingExclusiveTempTopP && req.Temperature != nil {
+			delete(cfg, "topP")
 		}
 		copyJSONNumber(req.ExtraFields.Lookup("top_k"), cfg, "topK")
 		copyJSONNumber(req.ExtraFields.Lookup("candidate_count"), cfg, "candidateCount")
@@ -890,13 +900,15 @@ func geminiGenerationConfigWithContext(ctx context.Context, req *core.ChatReques
 	// remove because they error.
 	maxStops := maxStopSequences
 	if traits.MaxStopSequences > 0 {
-		maxStops = int(traits.MaxStopSequences)
+		maxStops = min(int(traits.MaxStopSequences), maxStopSequences)
 	}
-	copyStopSequencesWithLimit(req.Model, req.ExtraFields.Lookup("stop"), cfg, maxStops)
+	if traits.StopSequences != core.StopSequencesUnsupported {
+		copyStopSequencesWithLimit(req.Model, req.ExtraFields.Lookup("stop"), cfg, maxStops)
+	}
 	copyResponseFormat(req.ExtraFields.Lookup("response_format"), cfg)
 	copyGoogleThinkingConfig(req.ExtraFields.Lookup("extra_body"), cfg)
-	if effort := providers.EffectiveChatEffort(ctx, req, traits); effort != "" {
-		addEffortThinkingConfigWithTraits(cfg, traits, effort)
+	if effectiveEffort != "" {
+		addEffortThinkingConfigWithTraits(cfg, traits, effectiveEffort)
 	}
 	if len(cfg) == 0 {
 		return nil
@@ -1108,12 +1120,24 @@ func thinkingConfigForTraits(traits core.ModelRuntimeTraits, effort string) map[
 	}
 	effort = strings.ToLower(strings.TrimSpace(effort))
 	if traits.ThinkingStyle == core.ThinkingStyleBudget {
-		switch effort {
-		case "none", "off":
-			if traits.ThinkingMode == core.ThinkingAlwaysOn {
+		if effort == "none" || effort == "off" {
+			switch traits.ThinkingMode {
+			case core.ThinkingOnDemand:
+				return nil
+			case core.ThinkingAlwaysOn:
 				return map[string]any{"thinkingBudget": int(max(traits.MinThinkingBudget, 128))}
+			default:
+				return map[string]any{"thinkingBudget": 0}
 			}
-			return map[string]any{"thinkingBudget": 0}
+		}
+		if traits.AcceptedEfforts != 0 && core.EffortRankIndex(effort) >= 0 {
+			mapped, keep := traits.ClampEffort(effort)
+			if !keep {
+				return nil
+			}
+			effort = mapped
+		}
+		switch effort {
 		case "minimal", "low":
 			return map[string]any{"thinkingBudget": 1024}
 		case "medium":

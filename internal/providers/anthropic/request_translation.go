@@ -144,13 +144,19 @@ func reasoningThinkingWithTraits(traits core.ModelRuntimeTraits, effort string) 
 		effort = traits.AcceptedEfforts.LowestPositive()
 	}
 	if traits.ThinkingStyle == core.ThinkingStyleAdaptive {
-		normalized := normalizeEffort(effort)
+		var normalized string
 		if traits.AcceptedEfforts != 0 {
-			if mapped, keep := traits.ClampEffort(normalized); keep {
+			mapped, keep := traits.ClampEffort(effort)
+			if !keep {
+				return nil, ""
+			}
+			if traits.AcceptedEfforts.Has(core.EffortBit(mapped)) {
 				normalized = mapped
+			} else {
+				normalized = normalizeEffort(mapped)
 			}
 		} else {
-			normalized = supportedEffortForTraits(traits, normalized)
+			normalized = supportedEffortForTraits(traits, normalizeEffort(effort))
 		}
 		return &anthropicThinking{Type: "adaptive"}, normalized
 	}
@@ -186,7 +192,7 @@ func applyReasoningSummaryWithTraits(req *anthropicRequest, traits core.ModelRun
 	case req.Thinking == nil:
 		if traits.ThinkingMode == core.ThinkingDefaultOn || traits.ThinkingMode == core.ThinkingAlwaysOn {
 			thinkingType := "adaptive"
-			if traits.ThinkingStyle == core.ThinkingStyleBudget {
+			if traits.ThinkingStyle != core.ThinkingStyleAdaptive {
 				thinkingType = "enabled"
 			}
 			req.Thinking = &anthropicThinking{Type: thinkingType, Display: thinkingDisplaySummarized}

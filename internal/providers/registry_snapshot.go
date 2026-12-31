@@ -63,31 +63,37 @@ func (s *registryReadSnapshot) lookupSelector(selector core.ModelSelector) (*Mod
 }
 
 // publishReadSnapshotLocked builds and atomically publishes an immutable
-// registryReadSnapshot, precomputing ModelRuntimeTraits and normalizing empty
-// pricing currencies once on publish. Caller must hold r.mu for writing.
+// registryReadSnapshot, cloning published ModelInfo values so in-flight
+// lock-free readers on a previous snapshot never race with trait compilation
+// or currency normalization. Caller must hold r.mu for writing.
 func (r *ModelRegistry) publishReadSnapshotLocked() {
 	r.buildSelectorIndexLocked()
 
+	clonedByPtr := make(map[*ModelInfo]*ModelInfo, len(r.models))
+	cloneOnce := func(info *ModelInfo) *ModelInfo {
+		if info == nil {
+			return nil
+		}
+		if existing, ok := clonedByPtr[info]; ok {
+			return existing
+		}
+		cloned := clonePublishedModelInfo(info, r.providerTypes)
+		clonedByPtr[info] = cloned
+		return cloned
+	}
+
 	modelsByProvider := make(map[string]map[string]*ModelInfo, len(r.modelsByProvider))
-	total := 0
 	for providerName, providerModels := range r.modelsByProvider {
 		copied := make(map[string]*ModelInfo, len(providerModels))
 		for modelID, info := range providerModels {
-			if info != nil {
-				compilePublishedModelInfo(info, r.providerTypes)
-			}
-			copied[modelID] = info
+			copied[modelID] = cloneOnce(info)
 		}
 		modelsByProvider[providerName] = copied
-		total += len(copied)
 	}
 
 	models := make(map[string]*ModelInfo, len(r.models))
-	maps.Copy(models, r.models)
-	for _, info := range models {
-		if info != nil {
-			compilePublishedModelInfo(info, r.providerTypes)
-		}
+	for modelID, info := range r.models {
+		models[modelID] = cloneOnce(info)
 	}
 
 	configuredNames := make(map[string]struct{}, len(r.providersByName))
@@ -102,26 +108,31 @@ func (r *ModelRegistry) publishReadSnapshotLocked() {
 		}
 	}
 
-	_ = total
 	r.readSnap.Store(&registryReadSnapshot{
 		models:           models,
 		modelsByProvider: modelsByProvider,
 		configuredNames:  configuredNames,
-		qualifiedByName:  r.qualifiedByName,
-		qualifiedByType:  r.qualifiedByType,
+		qualifiedByName:  maps.Clone(r.qualifiedByName),
+		qualifiedByType:  maps.Clone(r.qualifiedByType),
 		staleProviders:   staleProviders,
 	})
 }
 
-func compilePublishedModelInfo(info *ModelInfo, providerTypes map[core.Provider]string) {
-	pType := info.ProviderType
-	if pType == "" && info.Provider != nil {
-		pType = providerTypes[info.Provider]
+func clonePublishedModelInfo(info *ModelInfo, providerTypes map[core.Provider]string) *ModelInfo {
+	cp := *info
+	pType := cp.ProviderType
+	if pType == "" && cp.Provider != nil {
+		pType = providerTypes[cp.Provider]
 	}
-	if meta := info.Model.Metadata; meta != nil && meta.Pricing != nil && strings.TrimSpace(meta.Pricing.Currency) == "" {
-		meta.Pricing.Currency = "USD"
+	if meta := cp.Model.Metadata; meta != nil && meta.Pricing != nil && strings.TrimSpace(meta.Pricing.Currency) == "" {
+		metaCopy := *meta
+		pricingCopy := *meta.Pricing
+		pricingCopy.Currency = "USD"
+		metaCopy.Pricing = &pricingCopy
+		cp.Model.Metadata = &metaCopy
 	}
-	info.Traits = core.CompileModelRuntimeTraits(pType, info.Model.ID, info.Model.Metadata)
+	cp.Traits = core.CompileModelRuntimeTraits(pType, cp.Model.ID, cp.Model.Metadata)
+	return &cp
 }
 
 func compressModelListRaw(raw json.RawMessage) []byte {

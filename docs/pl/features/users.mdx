@@ -180,13 +180,14 @@ Odrzucony request otrzymuje `400` z kodem `model_access_denied`.
 
 ## Polityka requestów
 
-Węzeł może też kształtować requesty pod sobą. Wszystkie trzy pola są domyślnie
-puste, więc nic się nie zmienia, dopóki któregoś nie ustawisz:
+Węzeł może też kształtować requesty pod sobą. Wszystkie pola polityki są domyślnie
+puste (lub ustawione na `false`), więc nic się nie zmienia, dopóki któregoś nie ustawisz:
 
 | Pole                   | Działanie                                                   | Dziedziczenie                  |
 | ---------------------- | ----------------------------------------------------------- | ------------------------------ |
 | `default_model`        | obsługuje request, który nie wskazuje ani `model`, ani `provider` | wygrywa najbliższa ścieżka     |
 | `max_reasoning_effort` | obniża wyższy reasoning effort do tego poziomu              | obowiązuje najniższy limit     |
+| `cap_default_reasoning_effort` | gdy `true`, ogranicza też domyślny reasoning modeli default-on i always-on do `max_reasoning_effort`, gdy request pomija reasoning | `true` na dowolnym przodku włącza je |
 | `max_output_tokens`    | obniża wyższy limit tokenów wyjściowych do tej wartości i ustawia go w requeście bez limitu | obowiązuje najniższy limit     |
 
 ```yaml

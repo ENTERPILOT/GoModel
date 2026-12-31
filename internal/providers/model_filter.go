@@ -113,7 +113,6 @@ func (r *ModelRegistry) publishFilteredInventoryLocked() int {
 	r.models = rebuildGlobalModelMap(published, r.freshFirstProviderOrderLocked())
 	r.qualifiedByName = nil
 	r.qualifiedByType = nil
-	r.publishReadSnapshotLocked()
 	return dropped
 }
 

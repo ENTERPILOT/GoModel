@@ -46,9 +46,19 @@ func adaptResponsesRequestWithContext(ctx context.Context, req *core.ResponsesRe
 		adapted.Reasoning = nil
 		return &adapted
 	}
+	ceilings := core.RequestCeilingsFromContext(ctx)
 	if req.Reasoning != nil {
 		if effort := strings.TrimSpace(req.Reasoning.Effort); effort != "" {
-			mapped := supportedEffortFromTraits(traits, effort)
+			mapped, keep := clampOpenAIResponsesEffort(traits, effort, ceilings.ReasoningEffort)
+			if !keep {
+				adapted := *req
+				if strings.TrimSpace(req.Reasoning.Summary) != "" {
+					adapted.Reasoning = &core.Reasoning{Summary: req.Reasoning.Summary}
+				} else {
+					adapted.Reasoning = nil
+				}
+				return &adapted
+			}
 			if mapped == effort {
 				return req
 			}
@@ -59,22 +69,36 @@ func adaptResponsesRequestWithContext(ctx context.Context, req *core.ResponsesRe
 			return &adapted
 		}
 	}
-	ceilings := core.RequestCeilingsFromContext(ctx)
 	if ceilings.CapDefaultReasoningEffort && ceilings.ReasoningEffort != "" &&
 		(traits.ThinkingMode == core.ThinkingDefaultOn || traits.ThinkingMode == core.ThinkingAlwaysOn) {
 		ceilingRank := requestparams.EffortRank(ceilings.ReasoningEffort)
 		if ceilingRank >= 0 && (traits.DefaultEffortRank < 0 || int(traits.DefaultEffortRank) > ceilingRank) {
+			mapped, keep := clampOpenAIResponsesEffort(traits, ceilings.ReasoningEffort, ceilings.ReasoningEffort)
+			if !keep {
+				return req
+			}
 			adapted := *req
 			var reasoning core.Reasoning
 			if req.Reasoning != nil {
 				reasoning = *req.Reasoning
 			}
-			reasoning.Effort = supportedEffortFromTraits(traits, ceilings.ReasoningEffort)
+			reasoning.Effort = mapped
 			adapted.Reasoning = &reasoning
 			return &adapted
 		}
 	}
 	return req
+}
+
+func clampOpenAIResponsesEffort(traits core.ModelRuntimeTraits, effort, ceiling string) (string, bool) {
+	if traits.ThinkingMode == core.ThinkingOnDemand &&
+		(strings.EqualFold(effort, "none") || strings.EqualFold(effort, "off")) {
+		return "", false
+	}
+	if traits.AcceptedEfforts == 0 {
+		return effort, true
+	}
+	return traits.ClampEffortWithinCeiling(effort, ceiling)
 }
 
 // ChatCompletion serves the request through Chat Completions, or through the
@@ -200,10 +224,11 @@ func carriesChatOnlyFields(fields core.UnknownJSONFields, assistantMessage bool)
 func sentEffortWithContext(ctx context.Context, req *core.ChatRequest) string {
 	traits := core.ResolveModelTraits(ctx, "openai", req.Model)
 	effort := providers.EffectiveChatEffort(ctx, req, traits)
-	if effort == "" || traits.ThinkingMode == core.ThinkingUnsupported {
+	mapped, keep := supportedEffortWithKeep(traits, effort)
+	if !keep {
 		return ""
 	}
-	return supportedEffortFromTraits(traits, effort)
+	return mapped
 }
 
 // hasContentChatCannotCarry reports whether any message holds content Chat
@@ -303,7 +328,18 @@ func samplingForResponsesTraits(ctx context.Context, traits core.ModelRuntimeTra
 	case core.SamplingNone:
 		return nil
 	case core.SamplingWhenReasoningOff:
-		if !reasoningOff(supportedEffortFromTraits(traits, providers.EffectiveChatEffort(ctx, req, traits))) {
+		effort := providers.EffectiveChatEffort(ctx, req, traits)
+		if effort == "" && traits.ThinkingMode == core.ThinkingOnDemand {
+			return value
+		}
+		mapped, keep := supportedEffortWithKeep(traits, effort)
+		if !keep {
+			if traits.ThinkingMode == core.ThinkingOnDemand {
+				return value
+			}
+			return nil
+		}
+		if !reasoningOff(mapped) {
 			return nil
 		}
 	}
@@ -324,18 +360,22 @@ func applyMappedChatFields(ctx context.Context, traits core.ModelRuntimeTraits, 
 	if req.Reasoning != nil {
 		summary = strings.TrimSpace(req.Reasoning.Summary)
 	}
-	if effort := providers.EffectiveChatEffort(ctx, req, traits); effort != "" && traits.ThinkingMode != core.ThinkingUnsupported {
-		reasoning := &core.Reasoning{Effort: supportedEffortFromTraits(traits, effort)}
-		// The Responses API emits reasoning summaries only on request; without
-		// one the chat rendering has no reasoning text to surface. A summary
-		// the client asked for is kept.
-		if !reasoningOff(reasoning.Effort) {
-			reasoning.Summary = "auto"
-			if summary != "" {
-				reasoning.Summary = summary
+	if effort := providers.EffectiveChatEffort(ctx, req, traits); effort != "" {
+		if mapped, keep := supportedEffortWithKeep(traits, effort); keep {
+			reasoning := &core.Reasoning{Effort: mapped}
+			// The Responses API emits reasoning summaries only on request; without
+			// one the chat rendering has no reasoning text to surface. A summary
+			// the client asked for is kept.
+			if !reasoningOff(reasoning.Effort) {
+				reasoning.Summary = "auto"
+				if summary != "" {
+					reasoning.Summary = summary
+				}
 			}
+			out.Reasoning = reasoning
+		} else if summary != "" && isReasoningChatTraits(traits) && traits.ThinkingMode != core.ThinkingOnDemand {
+			out.Reasoning = &core.Reasoning{Summary: summary}
 		}
-		out.Reasoning = reasoning
 	} else if summary != "" && isReasoningChatTraits(traits) {
 		// A summary alone runs at the model's default effort.
 		out.Reasoning = &core.Reasoning{Summary: summary}

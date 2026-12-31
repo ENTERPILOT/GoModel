@@ -232,6 +232,10 @@ func TestBuildConverseParts_Reasoning(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.Equal(t, tt.wantFields, additionalFields(t, parts))
+			if tt.toolChoice == "required" {
+				require.NotNil(t, parts.toolCfg)
+				assert.IsType(t, &brtypes.ToolChoiceMemberAny{}, parts.toolCfg.ToolChoice)
+			}
 			infCfg := parts.infCfg
 			if infCfg == nil {
 				infCfg = &brtypes.InferenceConfiguration{}

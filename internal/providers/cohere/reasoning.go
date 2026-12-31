@@ -16,10 +16,16 @@ import (
 const thinkingAnswerRoom = 1024
 
 func thinkingForEffortWithContext(ctx context.Context, model, effort string, maxTokens *int) json.RawMessage {
+	traits := core.ResolveModelTraits(ctx, "cohere", model)
+	normalized := strings.ToLower(strings.TrimSpace(effort))
+	if normalized == "none" {
+		if traits.ThinkingMode != core.ThinkingAlwaysOn {
+			return json.RawMessage(`{"type":"disabled"}`)
+		}
+		normalized = traits.AcceptedEfforts.LowestPositive()
+	}
 	budget := 0
-	switch strings.ToLower(strings.TrimSpace(effort)) {
-	case "none":
-		return json.RawMessage(`{"type":"disabled"}`)
+	switch normalized {
 	case "minimal", "low":
 		budget = 1024
 	case "medium":
@@ -29,7 +35,6 @@ func thinkingForEffortWithContext(ctx context.Context, model, effort string, max
 	default:
 		return nil
 	}
-	traits := core.ResolveModelTraits(ctx, "cohere", model)
 	if traits.ThinkingMode == core.ThinkingUnsupported {
 		return nil
 	}
