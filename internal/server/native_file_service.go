@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -11,14 +12,19 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/filestore"
+	"github.com/enterpilot/gomodel/internal/modelselectors"
 	"github.com/enterpilot/gomodel/internal/requestlog"
 )
 
 // nativeFileService owns native file orchestration so HTTP handlers can remain
 // thin transport adapters.
 type nativeFileService struct {
-	provider  core.RoutableProvider
-	fileStore filestore.Store
+	provider           core.RoutableProvider
+	fileStore          filestore.Store
+	modelAuthorizer    RequestModelAuthorizer
+	exposedModelLister ExposedModelLister
+	budgetChecker      BudgetChecker
+	rateLimiter        RateLimiter
 }
 
 // providerName returns the configured provider instance for a native-file
@@ -30,6 +36,140 @@ func (s *nativeFileService) providerName(providerType string) string {
 		}
 	}
 	return strings.TrimSpace(providerType)
+}
+
+// validateWholeProviderAccess checks that the caller holds a provider-wide or
+// global grant on the configured provider instance backing providerType.
+// Untracked upstream files have no gateway ownership or model binding, so
+// reading, listing, or deleting them directly from the shared provider account
+// requires whole-provider access.
+func (s *nativeFileService) validateWholeProviderAccess(ctx context.Context, providerType string) error {
+	if s.modelAuthorizer == nil {
+		return nil
+	}
+	return s.modelAuthorizer.ValidateProviderAccess(ctx, s.providerName(providerType))
+}
+
+// validateFileProviderAccess checks that the caller may use providerType for
+// gateway-tracked file workflows (uploading a file, or reading/deleting a
+// tracked file). Whole-provider access passes immediately; otherwise any
+// permitted model on that provider instance suffices so model-scoped keys can
+// use /v1/files for Batch and Responses workflows.
+func (s *nativeFileService) validateFileProviderAccess(ctx context.Context, providerType string) error {
+	if s.modelAuthorizer == nil {
+		return nil
+	}
+	providerType = strings.TrimSpace(providerType)
+	providerName := s.providerName(providerType)
+	wholeErr := s.modelAuthorizer.ValidateProviderAccess(ctx, providerName)
+	if wholeErr == nil {
+		return nil
+	}
+	if s.hasAllowedModelOnProvider(ctx, providerType, providerName) {
+		return nil
+	}
+	if gwErr, ok := errors.AsType[*core.GatewayError](wholeErr); ok && gwErr.HTTPStatusCode() != http.StatusBadRequest {
+		return wholeErr
+	}
+	return core.NewInvalidRequestErrorWithStatus(
+		http.StatusBadRequest,
+		fmt.Sprintf("provider %q is not available for this API key", providerName),
+		nil,
+	).WithCode("model_access_denied")
+}
+
+func (s *nativeFileService) allowsModel(ctx context.Context, requested core.RequestedModelSelector, selector core.ModelSelector) bool {
+	return s.modelAuthorizer.AllowsModel(ctx, requested, selector) &&
+		s.modelAuthorizer.ValidateModelAccess(ctx, requested, selector) == nil
+}
+
+func (s *nativeFileService) hasAllowedModelOnProvider(ctx context.Context, providerType, providerName string) bool {
+	if s.provider != nil {
+		if resp, err := s.provider.ListModels(ctx); err == nil && resp != nil {
+			for _, model := range resp.Data {
+				sel, ok := s.selectorForProviderModel(model.ID, providerType, providerName)
+				if ok && s.allowsModel(ctx, core.RequestedModelSelector{}, sel) {
+					return true
+				}
+			}
+		}
+	}
+
+	if s.exposedModelLister != nil {
+		matched := false
+		allow := func(source string, target core.ModelSelector) bool {
+			if matched || target.Provider != providerName {
+				return false
+			}
+			if s.allowsModel(ctx, core.NewRequestedModelSelector(source, ""), target) {
+				matched = true
+				return true
+			}
+			return false
+		}
+		if scoped, ok := s.exposedModelLister.(UserPathExposedModelLister); ok {
+			_ = scoped.ExposedModelsForUserPath(core.UserPathFromContext(ctx), allow)
+		} else if filtered, ok := s.exposedModelLister.(FilteredExposedModelLister); ok {
+			_ = filtered.ExposedModelsFiltered(allow)
+		}
+		if matched {
+			return true
+		}
+	}
+
+	for _, entry := range core.GetCredentialAllowedModels(ctx) {
+		entryProvider, entryModel := modelselectors.ParseStoredParts(entry)
+		if entryModel == "" {
+			continue
+		}
+		switch {
+		case entryProvider == providerName:
+			sel := core.ModelSelector{Provider: providerName, Model: entryModel}
+			if s.allowsModel(ctx, core.RequestedModelSelector{}, sel) {
+				return true
+			}
+		case entryProvider == "" && s.provider != nil:
+			if sel, ok := s.selectorForProviderModel(entryModel, providerType, providerName); ok {
+				if s.allowsModel(ctx, core.RequestedModelSelector{}, sel) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (s *nativeFileService) selectorForProviderModel(modelID, providerType, providerName string) (core.ModelSelector, bool) {
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" || s.provider == nil {
+		return core.ModelSelector{}, false
+	}
+	modelProviderType := strings.TrimSpace(s.provider.GetProviderType(modelID))
+	if modelProviderType != "" && modelProviderType != providerType {
+		return core.ModelSelector{}, false
+	}
+	modelProviderName := ""
+	if named, ok := s.provider.(core.ProviderNameResolver); ok {
+		modelProviderName = strings.TrimSpace(named.GetProviderName(modelID))
+	}
+	if modelProviderName == "" && modelProviderType != "" {
+		modelProviderName = s.providerName(modelProviderType)
+	}
+	if modelProviderName == "" {
+		parsed, err := core.ParseModelSelector(modelID, "")
+		if err != nil || parsed.Provider != providerName {
+			return core.ModelSelector{}, false
+		}
+		return parsed, true
+	}
+	if modelProviderName != providerName {
+		return core.ModelSelector{}, false
+	}
+	sel, err := core.ParseModelSelector(modelID, providerName)
+	if err != nil {
+		return core.ModelSelector{}, false
+	}
+	return sel, true
 }
 
 func (s *nativeFileService) router() (core.NativeFileRoutableProvider, error) {
@@ -69,42 +209,91 @@ func (s *nativeFileService) fileByID(
 		return handleError(c, core.NewInvalidRequestError("file id is required", nil))
 	}
 
-	stored, tracked, lookupErr := s.storedFileMapping(c.Request().Context(), id)
-	if lookupErr != nil && !core.AccessScopeFromContext(c.Request().Context()).Global() {
+	ctx := c.Request().Context()
+	if fileReq.Provider != "" {
+		if err := s.validateFileProviderAccess(ctx, fileReq.Provider); err != nil {
+			return handleError(c, err)
+		}
+	}
+
+	stored, tracked, lookupErr := s.storedFileMapping(ctx, id)
+	scope := core.AccessScopeFromContext(ctx)
+	if lookupErr != nil && !scope.Global() {
 		// Ownership cannot be established; a scoped caller must not fall
 		// through to a provider lookup that ignores tenancy.
 		return handleError(c, core.NewProviderError("file_store", http.StatusInternalServerError, "failed to look up file provider mapping", lookupErr))
 	}
-	scope := core.AccessScopeFromContext(c.Request().Context())
 	if !scope.Global() && (!tracked || !scope.Allows(stored.UserPath)) {
 		// A scoped caller may only address files the gateway tracks inside
 		// its scope. Anything else is reported like a missing file and no
 		// provider is consulted, so the ID leaks nothing.
+		route := rateLimitRoute{}
+		if fileReq.Provider != "" {
+			route.provider = s.providerName(fileReq.Provider)
+		}
+		adm, err := enforceAdmission(c, s.rateLimiter, nil, route)
+		if err != nil {
+			return handleError(c, err)
+		}
+		defer adm.release()
 		requestlog.EnrichEntry(c, "file", "")
 		return handleError(c, core.NewNotFoundError("file not found: "+id))
 	}
 
 	if providerType := fileReq.Provider; providerType != "" {
+		trackedOnProvider := tracked && strings.TrimSpace(stored.ProviderType) == providerType
+		if !scope.Global() && !trackedOnProvider {
+			adm, err := enforceAdmission(c, s.rateLimiter, nil, rateLimitRoute{provider: s.providerName(providerType)})
+			if err != nil {
+				return handleError(c, err)
+			}
+			defer adm.release()
+			requestlog.EnrichEntry(c, "file", "")
+			return handleError(c, core.NewNotFoundError("file not found: "+id))
+		}
+		if !trackedOnProvider {
+			if err := s.validateWholeProviderAccess(ctx, providerType); err != nil {
+				if lookupErr != nil {
+					return handleError(c, core.NewProviderError("file_store", http.StatusInternalServerError, "failed to look up file provider mapping", lookupErr))
+				}
+				return handleError(c, err)
+			}
+		}
+		adm, err := enforceAdmission(c, s.rateLimiter, nil, rateLimitRoute{provider: s.providerName(providerType)})
+		if err != nil {
+			return handleError(c, err)
+		}
+		defer adm.release()
 		requestlog.EnrichEntry(c, "file", providerType)
 		result, err := callFn(nativeRouter, providerType, id)
 		if err != nil {
 			return handleError(c, err)
 		}
 		if onSuccess != nil {
-			if err := onSuccess(c.Request().Context(), providerType, id); err != nil {
+			if err := onSuccess(ctx, providerType, id); err != nil {
 				return handleError(c, err)
 			}
 		}
 		return respondFn(c, s.providerName(providerType), result)
 	}
 
+	admitted := false
 	if tracked {
 		providerType := strings.TrimSpace(stored.ProviderType)
+		if err := s.validateFileProviderAccess(ctx, providerType); err != nil {
+			return handleError(c, err)
+		}
+		adm, err := enforceAdmission(c, s.rateLimiter, nil, rateLimitRoute{provider: s.providerName(providerType)})
+		if err != nil {
+			return handleError(c, err)
+		}
+		defer adm.release()
+		admitted = true
 		result, err := callFn(nativeRouter, providerType, id)
 		if err == nil {
 			requestlog.EnrichEntry(c, "file", providerType)
 			if onSuccess != nil {
-				if err := onSuccess(c.Request().Context(), providerType, id); err != nil {
+				if err := onSuccess(ctx, providerType, id); err != nil {
 					return handleError(c, err)
 				}
 			}
@@ -113,7 +302,7 @@ func (s *nativeFileService) fileByID(
 		if !isNotFoundGatewayError(err) && !isUnsupportedNativeFilesError(err) {
 			return handleError(c, err)
 		}
-		if err := s.deleteStoredFileMapping(c.Request().Context(), id); err != nil {
+		if err := s.deleteStoredFileMapping(ctx, id); err != nil {
 			slog.Warn("failed to delete stale file provider mapping", "file_id", id, "provider", providerType, "error", err)
 		}
 		if !scope.Global() {
@@ -126,15 +315,59 @@ func (s *nativeFileService) fileByID(
 	if err != nil {
 		return handleError(c, err)
 	}
+	wholeProviders := make([]string, 0, len(providers))
+	anyFileProviderAllowed := false
+	var firstFileDenyErr error
+	for _, candidate := range providers {
+		if err := s.validateWholeProviderAccess(ctx, candidate); err == nil {
+			wholeProviders = append(wholeProviders, candidate)
+			anyFileProviderAllowed = true
+			continue
+		}
+		if err := s.validateFileProviderAccess(ctx, candidate); err == nil {
+			anyFileProviderAllowed = true
+		} else if firstFileDenyErr == nil {
+			firstFileDenyErr = err
+		}
+	}
+	if len(wholeProviders) == 0 {
+		if lookupErr != nil {
+			return handleError(c, core.NewProviderError("file_store", http.StatusInternalServerError, "failed to look up file provider mapping", lookupErr))
+		}
+		if len(providers) > 0 && !anyFileProviderAllowed && firstFileDenyErr != nil {
+			return handleError(c, firstFileDenyErr)
+		}
+		if !admitted {
+			adm, err := enforceAdmission(c, s.rateLimiter, nil, rateLimitRoute{})
+			if err != nil {
+				return handleError(c, err)
+			}
+			defer adm.release()
+		}
+		requestlog.EnrichEntry(c, "file", "")
+		return handleError(c, core.NewNotFoundError("file not found: "+id))
+	}
+
+	if !admitted {
+		route := rateLimitRoute{}
+		if len(wholeProviders) == 1 {
+			route.provider = s.providerName(wholeProviders[0])
+		}
+		adm, err := enforceAdmission(c, s.rateLimiter, nil, route)
+		if err != nil {
+			return handleError(c, err)
+		}
+		defer adm.release()
+	}
 	requestlog.EnrichEntry(c, "file", "")
 
 	var firstErr error
-	for _, candidate := range providers {
+	for _, candidate := range wholeProviders {
 		result, err := callFn(nativeRouter, candidate, id)
 		if err == nil {
 			requestlog.EnrichEntry(c, "file", candidate)
 			if onSuccess != nil {
-				if err := onSuccess(c.Request().Context(), candidate, id); err != nil {
+				if err := onSuccess(ctx, candidate, id); err != nil {
 					return handleError(c, err)
 				}
 			}
@@ -164,21 +397,47 @@ func (s *nativeFileService) CreateFile(c *echo.Context) error {
 		return handleError(c, err)
 	}
 
+	reqCtx := c.Request().Context()
 	providerType := fileReq.Provider
-	if providerType == "" {
+	if providerType != "" {
+		if err := s.validateFileProviderAccess(reqCtx, providerType); err != nil {
+			return handleError(c, err)
+		}
+	} else {
 		providers, err := s.providerTypes()
 		if err != nil {
 			return handleError(c, err)
 		}
-		if len(providers) == 1 {
-			providerType = providers[0]
-		} else if len(providers) == 0 {
+		if len(providers) == 0 {
 			return handleError(c, core.NewInvalidRequestError("no providers are available for file uploads", nil))
-		} else {
+		}
+		authorized := make([]string, 0, len(providers))
+		var firstDenyErr error
+		for _, candidate := range providers {
+			if err := s.validateFileProviderAccess(reqCtx, candidate); err != nil {
+				if firstDenyErr == nil {
+					firstDenyErr = err
+				}
+				continue
+			}
+			authorized = append(authorized, candidate)
+		}
+		switch len(authorized) {
+		case 0:
+			return handleError(c, firstDenyErr)
+		case 1:
+			providerType = authorized[0]
+		default:
 			return handleError(c, core.NewInvalidRequestError("provider is required when multiple providers are configured; pass ?provider=<type>", nil))
 		}
 	}
 	requestlog.EnrichEntry(c, "file", providerType)
+
+	adm, err := enforceAdmission(c, s.rateLimiter, s.budgetChecker, rateLimitRoute{provider: s.providerName(providerType)})
+	if err != nil {
+		return handleError(c, err)
+	}
+	defer adm.release()
 
 	purpose := strings.TrimSpace(fileReq.Purpose)
 	if purpose == "" {
@@ -248,9 +507,24 @@ func (s *nativeFileService) ListFiles(c *echo.Context) error {
 	ctx := c.Request().Context()
 	scope := core.AccessScopeFromContext(ctx)
 
+	if providerType != "" {
+		if err := s.validateFileProviderAccess(ctx, providerType); err != nil {
+			return handleError(c, err)
+		}
+	}
+
 	if !scope.Global() {
 		// A scoped caller lists its own tracked files, whichever provider
 		// holds them; provider listings cannot tell tenants apart.
+		route := rateLimitRoute{}
+		if providerType != "" {
+			route.provider = s.providerName(providerType)
+		}
+		adm, err := enforceAdmission(c, s.rateLimiter, nil, route)
+		if err != nil {
+			return handleError(c, err)
+		}
+		defer adm.release()
 		requestlog.EnrichEntry(c, "file", providerType)
 		resp, err := s.listScopedFiles(ctx, scope, providerType, purpose, limit, after)
 		if err != nil {
@@ -260,7 +534,22 @@ func (s *nativeFileService) ListFiles(c *echo.Context) error {
 	}
 
 	if providerType != "" {
+		adm, err := enforceAdmission(c, s.rateLimiter, nil, rateLimitRoute{provider: s.providerName(providerType)})
+		if err != nil {
+			return handleError(c, err)
+		}
+		defer adm.release()
 		requestlog.EnrichEntry(c, "file", providerType)
+		if err := s.validateWholeProviderAccess(ctx, providerType); err != nil {
+			// Model-scoped callers without a provider-wide grant see only
+			// gateway-tracked files on that provider rather than sweeping the
+			// shared upstream account.
+			resp, err := s.listScopedFiles(ctx, scope, providerType, purpose, limit, after)
+			if err != nil {
+				return handleError(c, err)
+			}
+			return c.JSON(http.StatusOK, resp)
+		}
 		resp, err := nativeRouter.ListFiles(ctx, providerType, purpose, limit, after)
 		if err != nil {
 			return handleError(c, err)
@@ -278,8 +567,46 @@ func (s *nativeFileService) ListFiles(c *echo.Context) error {
 	if err != nil {
 		return handleError(c, err)
 	}
+	wholeProviders := make([]string, 0, len(providers))
+	fileProviders := make([]string, 0, len(providers))
+	var firstDenyErr error
+	for _, candidate := range providers {
+		if err := s.validateWholeProviderAccess(ctx, candidate); err == nil {
+			wholeProviders = append(wholeProviders, candidate)
+			fileProviders = append(fileProviders, candidate)
+			continue
+		}
+		if err := s.validateFileProviderAccess(ctx, candidate); err == nil {
+			fileProviders = append(fileProviders, candidate)
+		} else if firstDenyErr == nil {
+			firstDenyErr = err
+		}
+	}
+	if len(providers) > 0 && len(fileProviders) == 0 && firstDenyErr != nil {
+		return handleError(c, firstDenyErr)
+	}
+
+	route := rateLimitRoute{}
+	if len(wholeProviders) == 1 {
+		route.provider = s.providerName(wholeProviders[0])
+	} else if len(wholeProviders) == 0 && len(fileProviders) == 1 {
+		route.provider = s.providerName(fileProviders[0])
+	}
+	adm, err := enforceAdmission(c, s.rateLimiter, nil, route)
+	if err != nil {
+		return handleError(c, err)
+	}
+	defer adm.release()
 	requestlog.EnrichEntry(c, "file", "")
-	resp, err := s.listMergedFiles(ctx, nativeRouter, providers, purpose, limit, after)
+
+	if len(wholeProviders) == 0 && len(fileProviders) > 0 {
+		resp, err := s.listScopedFiles(ctx, scope, "", purpose, limit, after)
+		if err != nil {
+			return handleError(c, err)
+		}
+		return c.JSON(http.StatusOK, resp)
+	}
+	resp, err := s.listMergedFiles(ctx, nativeRouter, wholeProviders, purpose, limit, after)
 	if err != nil {
 		return handleError(c, err)
 	}

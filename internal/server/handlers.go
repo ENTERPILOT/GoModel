@@ -230,7 +230,14 @@ func (h *Handler) nativeBatch() *nativeBatchService {
 }
 
 func (h *Handler) nativeFiles() *nativeFileService {
-	return &nativeFileService{provider: h.provider, fileStore: h.currentFileStore()}
+	return &nativeFileService{
+		provider:           h.provider,
+		fileStore:          h.currentFileStore(),
+		modelAuthorizer:    h.modelAuthorizer,
+		exposedModelLister: h.exposedModelLister,
+		budgetChecker:      h.budgetChecker,
+		rateLimiter:        h.rateLimiter,
+	}
 }
 
 func (h *Handler) modelCalls() modelCallService {
