@@ -422,15 +422,15 @@ declared policy fails startup.
 | `PUT`    | `/admin/auth-keys/{id}/allowed-models`  | Replace one API key's allowlist           |
 
 `PUT /admin/users` takes `user_path`, `allowed_models`, `default_model`,
-`max_reasoning_effort`, `max_output_tokens`, `api_access`, and `description`. It replaces the
+`max_reasoning_effort`, `cap_default_reasoning_effort`, `max_output_tokens`, `api_access`, and `description`. It replaces the
 allowlist and the description, and keeps a request policy field
-(`default_model`, `max_reasoning_effort`, `max_output_tokens`) or an
+(`default_model`, `max_reasoning_effort`, `cap_default_reasoning_effort`, `max_output_tokens`) or an
 `api_access` list that the body
 leaves out or sets to `null`, so a client that does not send them cannot lift a ceiling or a limit; send
-`""`, `0`, or `[]` to clear one. `GET /admin/users` returns each
+`""`, `false`, `0`, or `[]` to clear one. `GET /admin/users` returns each
 node's own fields, a `request_policy` object with the values in force and
 the path each comes from (`default_model_from`, `max_reasoning_effort_from`,
-`max_output_tokens_from`), and `api_access_limits`, the API access lists in
+`cap_default_reasoning_effort_from`, `max_output_tokens_from`), and `api_access_limits`, the API access lists in
 force with the path of each. A credential scoped to a subtree cannot change the
 policy of its own scope root, only of paths below it.
 

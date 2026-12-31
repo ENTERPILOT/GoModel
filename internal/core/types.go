@@ -286,6 +286,9 @@ func MergeBehavior(base, override *ModelBehavior) *ModelBehavior {
 		return override.Clone()
 	}
 	out := base.Clone()
+	if out == nil {
+		return override.Clone()
+	}
 	if override.ThinkingMode != "" {
 		out.ThinkingMode = override.ThinkingMode
 	}

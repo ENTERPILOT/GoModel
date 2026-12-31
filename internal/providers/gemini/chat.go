@@ -67,7 +67,7 @@ func adaptChatRequestWithContext(ctx context.Context, req *core.ChatRequest) (*c
 		// Non-thinking models (e.g. Gemma) reject every reasoning_effort value.
 		return providers.DropAllChatReasoning(&adapted), nil
 	}
-	mapped, keep := compatReasoningEffortWithKeep(traits, effort)
+	mapped, keep := compatReasoningEffortWithKeep(traits, effort, core.RequestCeilingsFromContext(ctx).ReasoningEffort)
 	if !keep {
 		return providers.DropAllChatReasoning(&adapted), nil
 	}
@@ -77,22 +77,23 @@ func adaptChatRequestWithContext(ctx context.Context, req *core.ChatRequest) (*c
 // compatReasoningEffort clamps reasoning_effort the way the native path does
 // according to ModelRuntimeTraits.
 func compatReasoningEffort(model, effort string) string {
-	mapped, keep := compatReasoningEffortWithKeep(core.CompileModelRuntimeTraits("gemini", model, nil), effort)
+	mapped, keep := compatReasoningEffortWithKeep(core.CompileModelRuntimeTraits("gemini", model, nil), effort, "")
 	if !keep {
 		return effort
 	}
 	return mapped
 }
 
-func compatReasoningEffortWithKeep(traits core.ModelRuntimeTraits, effort string) (string, bool) {
+func compatReasoningEffortWithKeep(traits core.ModelRuntimeTraits, effort, ceiling string) (string, bool) {
+	trimmed := strings.TrimSpace(effort)
 	if traits.ThinkingMode == core.ThinkingOnDemand &&
-		(strings.EqualFold(strings.TrimSpace(effort), "none") || strings.EqualFold(strings.TrimSpace(effort), "off")) {
+		(strings.EqualFold(trimmed, "none") || strings.EqualFold(trimmed, "off")) {
 		return "", false
 	}
-	if traits.ThinkingStyle != core.ThinkingStyleLevel {
-		return effort, true
+	if traits.ThinkingStyle != core.ThinkingStyleLevel && traits.AcceptedEfforts == 0 && traits.ThinkingMode != core.ThinkingAlwaysOn {
+		return trimmed, true
 	}
-	return traits.ClampEffort(effort)
+	return traits.ClampEffortWithinCeiling(trimmed, ceiling)
 }
 
 // withCompatThoughtSignatures gives the unsigned assistant function calls of a

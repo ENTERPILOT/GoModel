@@ -39,6 +39,13 @@ const defaultEffort = "high"
 // It is for a request forwarded to Anthropic in its own dialect; one the
 // translated pipeline serves is lowered there.
 func WithinCeilings(req *MessagesRequest, effortCeiling string, tokenCeiling int, alwaysThinks bool) (*MessagesRequest, bool) {
+	return WithinCeilingsWithOptions(req, effortCeiling, tokenCeiling, alwaysThinks, false, false)
+}
+
+// WithinCeilingsWithOptions behaves like WithinCeilings, and when capDefault
+// is true also constrains omitted thinking/effort on models that think by
+// default (alwaysThinks or defaultThinks).
+func WithinCeilingsWithOptions(req *MessagesRequest, effortCeiling string, tokenCeiling int, alwaysThinks, defaultThinks, capDefault bool) (*MessagesRequest, bool) {
 	if req == nil {
 		return req, false
 	}
@@ -50,7 +57,7 @@ func WithinCeilings(req *MessagesRequest, effortCeiling string, tokenCeiling int
 		maxTokens = tokenCeiling
 	}
 	if strings.TrimSpace(effortCeiling) != "" {
-		thinking, effort = effortWithinCeiling(thinking, effort, effortCeiling, alwaysThinks)
+		thinking, effort = effortWithinCeiling(thinking, effort, effortCeiling, alwaysThinks, defaultThinks, capDefault)
 	}
 	if maxTokens < req.MaxTokens && thinking != nil && thinking.Type == "enabled" && thinking.BudgetTokens >= maxTokens {
 		budget := max(maxTokens-thinkingAnswerRoom, minThinkingBudget)
@@ -82,7 +89,7 @@ func WithinCeilings(req *MessagesRequest, effortCeiling string, tokenCeiling int
 
 // effortWithinCeiling lowers a thinking config and an output_config effort
 // to ceiling. thinking is returned as it is, or replaced, never edited.
-func effortWithinCeiling(thinking *Thinking, effort, ceiling string, alwaysThinks bool) (*Thinking, string) {
+func effortWithinCeiling(thinking *Thinking, effort, ceiling string, alwaysThinks, defaultThinks, capDefault bool) (*Thinking, string) {
 	limit := requestparams.EffortRank(ceiling)
 	exceeds := func(level string) bool {
 		rank := requestparams.EffortRank(level)
@@ -90,6 +97,17 @@ func effortWithinCeiling(thinking *Thinking, effort, ceiling string, alwaysThink
 	}
 	budget := effortBudget(ceiling)
 	thinks := thinking != nil && thinking.Type != "" && thinking.Type != "disabled"
+	if capDefault && (alwaysThinks || defaultThinks) && thinking == nil && strings.TrimSpace(effort) == "" {
+		if budget == 0 {
+			if !alwaysThinks {
+				return &Thinking{Type: "disabled"}, ""
+			}
+			return &Thinking{Type: "adaptive"}, messagesEffort(ceiling)
+		}
+		if exceeds(defaultEffort) {
+			return &Thinking{Type: "adaptive"}, messagesEffort(ceiling)
+		}
+	}
 	switch {
 	case !thinks || budget > 0:
 	case !alwaysThinks:

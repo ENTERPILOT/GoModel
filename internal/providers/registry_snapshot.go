@@ -86,14 +86,18 @@ func (r *ModelRegistry) publishReadSnapshotLocked() {
 	for providerName, providerModels := range r.modelsByProvider {
 		copied := make(map[string]*ModelInfo, len(providerModels))
 		for modelID, info := range providerModels {
-			copied[modelID] = cloneOnce(info)
+			cloned := cloneOnce(info)
+			copied[modelID] = cloned
+			providerModels[modelID] = cloned
 		}
 		modelsByProvider[providerName] = copied
 	}
 
 	models := make(map[string]*ModelInfo, len(r.models))
 	for modelID, info := range r.models {
-		models[modelID] = cloneOnce(info)
+		cloned := cloneOnce(info)
+		models[modelID] = cloned
+		r.models[modelID] = cloned
 	}
 
 	configuredNames := make(map[string]struct{}, len(r.providersByName))

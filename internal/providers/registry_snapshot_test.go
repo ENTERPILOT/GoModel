@@ -59,5 +59,7 @@ func TestRegistrySnapshot_ConcurrentRepublishDoesNotRaceReaders(t *testing.T) {
 
 	info := registry.GetModel("gpt-5.5")
 	require.NotNil(t, info)
+	require.NotNil(t, info.Model.Metadata)
+	require.NotNil(t, info.Model.Metadata.Pricing)
 	assert.Equal(t, "USD", info.Model.Metadata.Pricing.Currency)
 }

@@ -78,6 +78,7 @@ func isReasoningChatModel(model string) bool {
 // model's independently configured SamplingPolicy and TraitUsesMaxCompletionTokens.
 func adaptChatBodyForTraits(traits core.ModelRuntimeTraits, req *core.ChatRequest) (any, error) {
 	dropSampling := false
+	dropTopPOnly := false
 	switch traits.Sampling {
 	case core.SamplingNone:
 		dropSampling = req.Temperature != nil || req.TopP != nil
@@ -85,14 +86,18 @@ func adaptChatBodyForTraits(traits core.ModelRuntimeTraits, req *core.ChatReques
 		eff := flatEffort(req)
 		reasoningInactive := reasoningOff(eff) || (eff == "" && traits.ThinkingMode == core.ThinkingOnDemand)
 		dropSampling = !reasoningInactive && (req.Temperature != nil || req.TopP != nil)
+	case core.SamplingExclusiveTempTopP:
+		dropTopPOnly = req.Temperature != nil && req.TopP != nil
 	}
 	mapMaxTokens := traits.Has(core.TraitUsesMaxCompletionTokens) && req.MaxTokens != nil
-	if !dropSampling && !mapMaxTokens {
+	if !dropSampling && !dropTopPOnly && !mapMaxTokens {
 		return req, nil
 	}
 	adapted := *req
 	if dropSampling {
 		adapted.Temperature = nil
+		adapted.TopP = nil
+	} else if dropTopPOnly {
 		adapted.TopP = nil
 	}
 	if mapMaxTokens {

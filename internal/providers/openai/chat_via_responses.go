@@ -34,10 +34,18 @@ func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesReque
 }
 
 func adaptResponsesRequestWithContext(ctx context.Context, req *core.ResponsesRequest) *core.ResponsesRequest {
+	return AdaptResponsesRequestWithContext(ctx, "openai", req)
+}
+
+// AdaptResponsesRequestWithContext adapts a Responses API request using the
+// target model's traits and any active effort ceiling (including optional
+// cap_default_reasoning_effort). Shared by OpenAI, GitHub Copilot, and Bedrock
+// Mantle native Responses paths.
+func AdaptResponsesRequestWithContext(ctx context.Context, providerType string, req *core.ResponsesRequest) *core.ResponsesRequest {
 	if req == nil {
 		return nil
 	}
-	traits := core.ResolveModelTraits(ctx, "openai", req.Model)
+	traits := core.ResolveModelTraits(ctx, providerType, req.Model)
 	if traits.ThinkingMode == core.ThinkingUnsupported {
 		if req.Reasoning == nil {
 			return req
@@ -52,7 +60,7 @@ func adaptResponsesRequestWithContext(ctx context.Context, req *core.ResponsesRe
 			mapped, keep := clampOpenAIResponsesEffort(traits, effort, ceilings.ReasoningEffort)
 			if !keep {
 				adapted := *req
-				if strings.TrimSpace(req.Reasoning.Summary) != "" {
+				if traits.ThinkingMode != core.ThinkingOnDemand && strings.TrimSpace(req.Reasoning.Summary) != "" {
 					adapted.Reasoning = &core.Reasoning{Summary: req.Reasoning.Summary}
 				} else {
 					adapted.Reasoning = nil
@@ -94,9 +102,6 @@ func clampOpenAIResponsesEffort(traits core.ModelRuntimeTraits, effort, ceiling 
 	if traits.ThinkingMode == core.ThinkingOnDemand &&
 		(strings.EqualFold(effort, "none") || strings.EqualFold(effort, "off")) {
 		return "", false
-	}
-	if traits.AcceptedEfforts == 0 {
-		return effort, true
 	}
 	return traits.ClampEffortWithinCeiling(effort, ceiling)
 }

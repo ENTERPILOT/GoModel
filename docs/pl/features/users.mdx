@@ -428,15 +428,15 @@ nieprawidłowy wpis `api_access`.
 | `PUT`    | `/admin/auth-keys/{id}/allowed-models`  | Zastępuje listę dozwolonych modeli jednego klucza API |
 
 `PUT /admin/users` przyjmuje `user_path`, `allowed_models`, `default_model`,
-`max_reasoning_effort`, `max_output_tokens`, `api_access` i `description`. Wywołanie
+`max_reasoning_effort`, `cap_default_reasoning_effort`, `max_output_tokens`, `api_access` i `description`. Wywołanie
 zastępuje allowlistę i opis, a pole polityki requestów (`default_model`,
-`max_reasoning_effort`, `max_output_tokens`) albo lista `api_access`, które body pomija albo ustawia
+`max_reasoning_effort`, `cap_default_reasoning_effort`, `max_output_tokens`) albo lista `api_access`, które body pomija albo ustawia
 na `null`, zachowuje
 wartość; klient, który nie wysyła tych pól, nie zniesie więc limitu. Wyślij
-`""`, `0` albo `[]`, aby wyczyścić pole. `GET /admin/users` zwraca własne
+`""`, `false`, `0` albo `[]`, aby wyczyścić pole. `GET /admin/users` zwraca własne
 pola każdego węzła, obiekt `request_policy` z obowiązującymi wartościami i
 ścieżką, z której pochodzi każda z nich (`default_model_from`,
-`max_reasoning_effort_from`, `max_output_tokens_from`), oraz
+`max_reasoning_effort_from`, `cap_default_reasoning_effort_from`, `max_output_tokens_from`), oraz
 `api_access_limits`, czyli obowiązujące listy dostępu do API ze ścieżką każdej
 z nich. Poświadczenie
 ograniczone do poddrzewa nie może zmienić polityki własnego korzenia zakresu,

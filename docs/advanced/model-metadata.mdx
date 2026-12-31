@@ -24,7 +24,8 @@ flowchart LR
    The top layer for pricing fields only; unset price types keep inheriting.
    See [Cost tracking](/features/cost-tracking).
 2. **`config.yaml` metadata** — `providers.<name>.models` entries can attach
-   `metadata` (`pricing`, `context_window`, `modes`, `capabilities`, …). Declared
+   `metadata` (`pricing`, `context_window`, `modes`, `capabilities`, `owned_by`,
+   `endpoints`, `behavior`, …). Declared
    fields win field-by-field over everything below; omitted fields inherit. This
    is the escape hatch for local models: declaring `modes: [embedding]` also
    derives the model's category.
@@ -87,6 +88,11 @@ data is served by
 - **Context window and capabilities** are advertised on `GET /v1/models` (and
   on `GET /v1/models/{model}` for a single model) for clients that pick models
   dynamically.
+- **Runtime behavior, endpoints, and owner** (`behavior`, `endpoints`,
+  `owned_by`) drive request adaptation and endpoint routing — thinking mode and
+  style, accepted reasoning efforts, sampling and stop-sequence rules,
+  `max_completion_tokens` mapping, and `/v1/responses` or `/v1/messages`
+  selection — and can be overridden per model in `config.yaml`.
 
 ## Offline behavior
 

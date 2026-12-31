@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestModelRuntimeTraits_ClampEffortDistinguishesThinkingModes(t *testing.T) {
@@ -93,4 +94,37 @@ func TestCompileModelRuntimeTraits_MetadataOverridesFallback(t *testing.T) {
 	mapped, keep := traits.ClampEffort("medium")
 	assert.True(t, keep)
 	assert.Equal(t, "high", mapped)
+}
+
+func TestModelTraitsEdgeCases(t *testing.T) {
+	t.Run("MergeBehavior with empty base does not panic", func(t *testing.T) {
+		merged := MergeBehavior(&ModelBehavior{}, &ModelBehavior{ThinkingMode: "always_on"})
+		require.NotNil(t, merged)
+		assert.Equal(t, "always_on", merged.ThinkingMode)
+	})
+
+	t.Run("BareModelID strips Bedrock Mantle openai prefix", func(t *testing.T) {
+		assert.Equal(t, "gpt-5.6-sol", BareModelID("openai.gpt-5.6-sol"))
+		traits := CompileModelRuntimeTraits("bedrock-mantle", "openai.gpt-5.6-sol", nil)
+		assert.Equal(t, "gpt", traits.Family)
+	})
+
+	t.Run("explicit endpoints clear inferred messages route", func(t *testing.T) {
+		inferred := CompileModelRuntimeTraits("opencode_go", "qwen3.7-max", nil)
+		assert.True(t, inferred.Has(TraitSupportsMessagesEndpoint))
+
+		explicit := CompileModelRuntimeTraits("opencode_go", "qwen3.7-max", &ModelMetadata{
+			Endpoints: []string{"/v1/chat/completions"},
+		})
+		assert.False(t, explicit.Has(TraitSupportsMessagesEndpoint))
+	})
+
+	t.Run("DecodeInlineTextDataURL accepts quoted UTF-8 charset", func(t *testing.T) {
+		text, ok := DecodeInlineTextDataURL(`data:text/plain;charset="utf-8";base64,aGVsbG8=`)
+		assert.True(t, ok)
+		assert.Equal(t, "hello", text)
+
+		_, ok = DecodeInlineTextDataURL("data:text/plain;base64")
+		assert.False(t, ok)
+	})
 }

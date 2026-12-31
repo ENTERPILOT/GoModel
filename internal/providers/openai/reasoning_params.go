@@ -36,16 +36,13 @@ func supportedEffortWithKeep(traits core.ModelRuntimeTraits, effort string) (str
 		(strings.EqualFold(trimmed, "none") || strings.EqualFold(trimmed, "off")) {
 		return "", false
 	}
-	if traits.AcceptedEfforts == 0 {
-		return trimmed, true
-	}
 	return traits.ClampEffort(trimmed)
 }
 
 // reasoningOff reports whether an effort turns reasoning off, the only case in
 // which OpenAI reasoning models accept temperature and top_p.
 func reasoningOff(effort string) bool {
-	return effort == "none"
+	return strings.EqualFold(effort, "none") || strings.EqualFold(effort, "off")
 }
 
 // flatEffort returns the reasoning_effort member of a request, or "".

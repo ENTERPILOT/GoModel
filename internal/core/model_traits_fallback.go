@@ -20,6 +20,11 @@ func BareModelID(model string) string {
 	if _, after, ok := strings.Cut(m, "anthropic."); ok && strings.HasPrefix(after, "claude-") {
 		return after
 	}
+	if _, after, ok := strings.Cut(m, "openai."); ok &&
+		(strings.HasPrefix(after, "gpt-") || strings.HasPrefix(after, "chatgpt-") ||
+			(len(after) >= 2 && after[0] == 'o' && after[1] >= '0' && after[1] <= '9')) {
+		return after
+	}
 	return m
 }
 

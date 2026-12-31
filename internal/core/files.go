@@ -130,13 +130,24 @@ func DecodeInlineTextDataURL(fileData string) (string, bool) {
 		return "", false
 	}
 	header, data, ok := strings.Cut(trimmed[len("data:"):], ",")
+	if !ok {
+		return "", false
+	}
 	lowerHeader := strings.ToLower(header)
-	if !ok || !strings.HasPrefix(lowerHeader, "text/") || !strings.HasSuffix(lowerHeader, ";base64") {
+	if !strings.HasPrefix(lowerHeader, "text/") || !strings.HasSuffix(lowerHeader, ";base64") {
 		return "", false
 	}
 	for param := range strings.SplitSeq(lowerHeader, ";") {
-		if cs, found := strings.CutPrefix(strings.TrimSpace(param), "charset="); found && cs != "" && cs != "utf-8" && cs != "utf8" && cs != "us-ascii" {
-			return "", false
+		if cs, found := strings.CutPrefix(strings.TrimSpace(param), "charset="); found {
+			if strings.HasPrefix(cs, `"`) || strings.HasSuffix(cs, `"`) {
+				if len(cs) < 2 || cs[0] != '"' || cs[len(cs)-1] != '"' {
+					return "", false
+				}
+				cs = cs[1 : len(cs)-1]
+			}
+			if cs == "" || (cs != "utf-8" && cs != "utf8" && cs != "us-ascii") {
+				return "", false
+			}
 		}
 	}
 	decoded, err := base64.StdEncoding.DecodeString(data)

@@ -417,16 +417,19 @@ func CompileModelRuntimeTraits(providerType, modelID string, meta *ModelMetadata
 			traits.Flags |= TraitSupportsAudioSpeech
 		}
 	}
-	for _, ep := range meta.Endpoints {
-		switch strings.TrimSpace(ep) {
-		case "/v1/responses", "/responses":
-			traits.Flags |= TraitSupportsResponses
-		case "/v1/messages", "/messages", "/provider/v1/messages":
-			traits.Flags |= TraitSupportsMessagesEndpoint
-		case "/openai/v1", "/openai/v1/chat/completions", "/openai/v1/responses":
-			traits.Flags |= TraitSupportsOpenAIMantlePath
-		case "/v1/audio/speech", "/audio/speech":
-			traits.Flags |= TraitSupportsAudioSpeech
+	if len(meta.Endpoints) > 0 {
+		traits.Flags &^= TraitSupportsMessagesEndpoint | TraitSupportsOpenAIMantlePath
+		for _, ep := range meta.Endpoints {
+			switch strings.TrimSpace(ep) {
+			case "/v1/responses", "/responses":
+				traits.Flags |= TraitSupportsResponses
+			case "/v1/messages", "/messages", "/provider/v1/messages":
+				traits.Flags |= TraitSupportsMessagesEndpoint
+			case "/openai/v1", "/openai/v1/chat/completions", "/openai/v1/responses":
+				traits.Flags |= TraitSupportsOpenAIMantlePath
+			case "/v1/audio/speech", "/audio/speech":
+				traits.Flags |= TraitSupportsAudioSpeech
+			}
 		}
 	}
 

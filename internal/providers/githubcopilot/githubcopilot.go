@@ -101,7 +101,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatReque
 // there, and translates it to chat completions otherwise.
 func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesResponse, error) {
 	if req != nil && p.servesResponses(ctx, req.Model) {
-		return p.Compatible().Responses(ctx, req)
+		return p.Compatible().Responses(ctx, openai.AdaptResponsesRequestWithContext(ctx, providerType, req))
 	}
 	return providers.ResponsesViaChat(ctx, p, req, providerType)
 }
@@ -109,7 +109,7 @@ func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*
 // StreamResponses is Responses for streaming requests.
 func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesRequest) (io.ReadCloser, error) {
 	if req != nil && p.servesResponses(ctx, req.Model) {
-		return p.Compatible().StreamResponses(ctx, req)
+		return p.Compatible().StreamResponses(ctx, openai.AdaptResponsesRequestWithContext(ctx, providerType, req))
 	}
 	return providers.StreamResponsesViaChat(ctx, p, req, providerType)
 }

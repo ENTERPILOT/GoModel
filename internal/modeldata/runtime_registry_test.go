@@ -75,6 +75,7 @@ func TestRuntimeRegistrySlimInheritanceAndTraits(t *testing.T) {
 	gptMeta := Resolve(list, "openai", "gpt-5.5")
 	require.NotNil(t, gptMeta)
 	require.NotNil(t, gptMeta.Pricing)
+	require.NotNil(t, gptMeta.Pricing.InputPerMtok)
 	assert.InDelta(t, 1.25, *gptMeta.Pricing.InputPerMtok, 1e-9)
 	require.NotNil(t, gptMeta.ContextWindow)
 	assert.Equal(t, 400000, *gptMeta.ContextWindow)

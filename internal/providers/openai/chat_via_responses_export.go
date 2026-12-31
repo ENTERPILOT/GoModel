@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/providers"
 )
 
 // ResponsesUpstream is the Responses surface ChatViaResponses serves a chat
@@ -68,6 +69,9 @@ func responsesOnlyRequestWithContext(ctx context.Context, req *core.ChatRequest)
 	if req == nil {
 		return nil, core.NewInvalidRequestError("chat request is required", nil)
 	}
+	req = providers.ChatWithinEffortCeiling(ctx, req, func(candidate *core.ChatRequest) string {
+		return sentEffortWithContext(ctx, candidate)
+	})
 	out, err := chatToResponsesRequestWithContext(ctx, req)
 	if err != nil {
 		return nil, core.NewInvalidRequestError(

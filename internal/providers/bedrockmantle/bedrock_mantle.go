@@ -140,14 +140,14 @@ func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*
 	if err := p.ready(); err != nil {
 		return nil, err
 	}
-	return p.compatible.Responses(ctx, req)
+	return p.compatible.Responses(ctx, openai.AdaptResponsesRequestWithContext(ctx, providerName, req))
 }
 
 func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesRequest) (io.ReadCloser, error) {
 	if err := p.ready(); err != nil {
 		return nil, err
 	}
-	return p.compatible.StreamResponses(ctx, req)
+	return p.compatible.StreamResponses(ctx, openai.AdaptResponsesRequestWithContext(ctx, providerName, req))
 }
 
 func (p *Provider) Embeddings(_ context.Context, _ *core.EmbeddingRequest) (*core.EmbeddingResponse, error) {

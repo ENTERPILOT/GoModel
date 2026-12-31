@@ -871,11 +871,24 @@ func geminiGenerationConfigWithContext(ctx context.Context, req *core.ChatReques
 		}
 	}
 	effectiveEffort := providers.EffectiveChatEffort(ctx, req, traits)
+	effortCeiling := core.RequestCeilingsFromContext(ctx).ReasoningEffort
+	var effortThinkingCfg map[string]any
+	if effectiveEffort != "" {
+		effortThinkingCfg = thinkingConfigForTraits(traits, effectiveEffort, effortCeiling)
+	}
 	allowSampling := traits.Sampling != core.SamplingNone
 	if traits.Sampling == core.SamplingWhenReasoningOff {
-		allowSampling = strings.EqualFold(effectiveEffort, "none") ||
-			strings.EqualFold(effectiveEffort, "off") ||
-			(effectiveEffort == "" && traits.ThinkingMode == core.ThinkingOnDemand)
+		if len(effortThinkingCfg) > 0 {
+			if budget, ok := effortThinkingCfg["thinkingBudget"].(int); ok {
+				allowSampling = budget == 0
+			} else if level, ok := effortThinkingCfg["thinkingLevel"].(string); ok {
+				allowSampling = strings.EqualFold(level, "none") || strings.EqualFold(level, "off")
+			} else {
+				allowSampling = false
+			}
+		} else {
+			allowSampling = traits.ThinkingMode == core.ThinkingOnDemand || traits.ThinkingMode == core.ThinkingUnsupported
+		}
 	}
 	if allowSampling {
 		if req.Temperature != nil {
@@ -907,8 +920,8 @@ func geminiGenerationConfigWithContext(ctx context.Context, req *core.ChatReques
 	}
 	copyResponseFormat(req.ExtraFields.Lookup("response_format"), cfg)
 	copyGoogleThinkingConfig(req.ExtraFields.Lookup("extra_body"), cfg)
-	if effectiveEffort != "" {
-		addEffortThinkingConfigWithTraits(cfg, traits, effectiveEffort)
+	if len(effortThinkingCfg) > 0 {
+		mergeEffortThinkingConfig(cfg, effortThinkingCfg)
 	}
 	if len(cfg) == 0 {
 		return nil
@@ -1073,11 +1086,10 @@ func copyGoogleThinkingConfig(raw json.RawMessage, cfg map[string]any) {
 	}
 }
 
-// addEffortThinkingConfigWithTraits maps effort onto cfg's thinkingConfig. A
+// mergeEffortThinkingConfig maps thinkingConfig onto cfg's thinkingConfig. A
 // thinking budget or level the client set in extra_body wins; other client
 // members, such as includeThoughts, are kept next to the effort's.
-func addEffortThinkingConfigWithTraits(cfg map[string]any, traits core.ModelRuntimeTraits, effort string) {
-	thinkingConfig := thinkingConfigForTraits(traits, effort)
+func mergeEffortThinkingConfig(cfg map[string]any, thinkingConfig map[string]any) {
 	if len(thinkingConfig) == 0 {
 		return
 	}
@@ -1111,10 +1123,10 @@ func normalizeSnakeMapKeys(src map[string]any) map[string]any {
 }
 
 func thinkingConfigForEffort(model, effort string) map[string]any {
-	return thinkingConfigForTraits(core.CompileModelRuntimeTraits("gemini", model, nil), effort)
+	return thinkingConfigForTraits(core.CompileModelRuntimeTraits("gemini", model, nil), effort, "")
 }
 
-func thinkingConfigForTraits(traits core.ModelRuntimeTraits, effort string) map[string]any {
+func thinkingConfigForTraits(traits core.ModelRuntimeTraits, effort, ceiling string) map[string]any {
 	if traits.ThinkingMode == core.ThinkingUnsupported {
 		return nil
 	}
@@ -1131,7 +1143,7 @@ func thinkingConfigForTraits(traits core.ModelRuntimeTraits, effort string) map[
 			}
 		}
 		if traits.AcceptedEfforts != 0 && core.EffortRankIndex(effort) >= 0 {
-			mapped, keep := traits.ClampEffort(effort)
+			mapped, keep := traits.ClampEffortWithinCeiling(effort, ceiling)
 			if !keep {
 				return nil
 			}
@@ -1148,7 +1160,7 @@ func thinkingConfigForTraits(traits core.ModelRuntimeTraits, effort string) map[
 			return nil
 		}
 	}
-	mapped, keep := traits.ClampEffort(effort)
+	mapped, keep := traits.ClampEffortWithinCeiling(effort, ceiling)
 	if !keep {
 		return nil
 	}

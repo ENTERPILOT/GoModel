@@ -405,6 +405,16 @@ type resolvedRoute struct {
 	info         *ModelInfo
 }
 
+// ResolveModelRuntime returns the catalog metadata and precompiled traits for
+// selector so non-dispatch paths (such as native Messages passthrough) can
+// attach the same runtime context as routeContext.
+func (r *Router) ResolveModelRuntime(selector core.ModelSelector) (*core.ModelMetadata, core.ModelRuntimeTraits, bool) {
+	if _, _, info := r.lookupRoute(selector); info != nil {
+		return info.Model.Metadata, info.Traits, true
+	}
+	return nil, core.ModelRuntimeTraits{}, false
+}
+
 // lookupRoute fetches the provider, provider type, and ModelInfo for an
 // already-resolved selector without taking a lock when backed by a snapshot.
 func (r *Router) lookupRoute(selector core.ModelSelector) (core.Provider, string, *ModelInfo) {

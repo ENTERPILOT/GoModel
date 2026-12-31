@@ -125,3 +125,30 @@ func TestWithinCeilings(t *testing.T) {
 		})
 	}
 }
+
+func TestWithinCeilingsCapDefaultReasoningEffort(t *testing.T) {
+	req := &MessagesRequest{MaxTokens: 4096}
+
+	// Disabled by default: omitted thinking/effort stays omitted.
+	got, changed := WithinCeilingsWithOptions(req, "low", 0, false, true, false)
+	assert.False(t, changed)
+	assert.Same(t, req, got)
+
+	// Enabled on default-on model with low ceiling caps implicit default thinking.
+	got, changed = WithinCeilingsWithOptions(req, "low", 0, false, true, true)
+	assert.True(t, changed)
+	assert.Equal(t, &Thinking{Type: "adaptive"}, got.Thinking)
+	assert.Equal(t, &OutputConfig{Effort: "low"}, got.OutputConfig)
+
+	// Enabled on default-on model with none ceiling disables thinking.
+	got, changed = WithinCeilingsWithOptions(req, "none", 0, false, true, true)
+	assert.True(t, changed)
+	assert.Equal(t, &Thinking{Type: "disabled"}, got.Thinking)
+	assert.Nil(t, got.OutputConfig)
+
+	// Enabled on always-on model with none ceiling clamps to adaptive low.
+	got, changed = WithinCeilingsWithOptions(req, "none", 0, true, true, true)
+	assert.True(t, changed)
+	assert.Equal(t, &Thinking{Type: "adaptive"}, got.Thinking)
+	assert.Equal(t, &OutputConfig{Effort: "low"}, got.OutputConfig)
+}

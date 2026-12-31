@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/providers"
 )
 
 // chatToolPreambleTokens is what Chat Completions bills on top of the
@@ -27,7 +28,9 @@ func (p *Provider) CountChatTokens(ctx context.Context, req *core.ChatRequest) (
 	// the member, so it is dropped first.
 	counted := *req
 	counted.ExtraFields = req.ExtraFields.Without("stop")
-	countedReq := &counted
+	countedReq := providers.ChatWithinEffortCeiling(ctx, &counted, func(candidate *core.ChatRequest) string {
+		return sentEffortWithContext(ctx, candidate)
+	})
 	_, viaResponses := responsesRouteWithContext(ctx, countedReq)
 	if !viaResponses {
 		adapted, err := p.adaptedChatRequest(ctx, countedReq)

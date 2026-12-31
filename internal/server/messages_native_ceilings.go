@@ -25,6 +25,16 @@ func modelAlwaysThinks(ctx context.Context, workflow *core.Workflow) bool {
 		anthropic.AlwaysThinksWithContext(ctx, workflow.Resolution.ResolvedSelector.Model)
 }
 
+// modelDefaultThinks reports whether the model workflow resolved to thinks by
+// default (ThinkingDefaultOn or ThinkingAlwaysOn).
+func modelDefaultThinks(ctx context.Context, workflow *core.Workflow) bool {
+	if workflow == nil || workflow.Resolution == nil {
+		return false
+	}
+	traits := core.ResolveModelTraits(ctx, anthropicProviderType, workflow.Resolution.ResolvedSelector.Model)
+	return traits.ThinkingMode == core.ThinkingDefaultOn || traits.ThinkingMode == core.ThinkingAlwaysOn
+}
+
 // nativeMessagesCeilings returns ceilings as a native body for the model
 // workflow resolved to can carry them: an effort ceiling the model rejects as
 // a level ("xhigh" on Claude Opus 4.6 and Sonnet 4.6) is the next level down
@@ -36,14 +46,14 @@ func nativeMessagesCeilings(ctx context.Context, workflow *core.Workflow, ceilin
 	return ceilings
 }
 
-// messagesExceedCeilings reports whether a Messages request forwarded as it
-// was sent would be above the ceilings.
-func messagesExceedCeilings(req *anthropicapi.MessagesRequest, ceilings requestparams.Ceilings, alwaysThinks bool) bool {
-	_, exceeds := anthropicapi.WithinCeilings(req, ceilings.ReasoningEffort, ceilings.OutputTokens, alwaysThinks)
+// messagesExceedCeilingsWithMode reports whether a Messages request forwarded
+// as it was sent would be above the ceilings.
+func messagesExceedCeilingsWithMode(req *anthropicapi.MessagesRequest, ceilings requestparams.Ceilings, alwaysThinks, defaultThinks bool) bool {
+	_, exceeds := anthropicapi.WithinCeilingsWithOptions(req, ceilings.ReasoningEffort, ceilings.OutputTokens, alwaysThinks, defaultThinks, ceilings.CapDefaultReasoningEffort)
 	return exceeds
 }
 
-// messagesBodyWithinCeilings returns a native Messages body its caller's
+// messagesBodyWithinCeilingsWithMode returns a native Messages body its caller's
 // ceilings hold for, whichever decoder reads it. The body first gets a single
 // member for each limit (see withSingleLimits); then max_tokens, the thinking
 // config and output_config.effort are lowered where they stand, and so is
@@ -54,11 +64,11 @@ func messagesExceedCeilings(req *anthropicapi.MessagesRequest, ceilings requestp
 // without the whitespace between its members. req is the body as decoded and
 // alwaysThinks whether its model cannot stop thinking. A body the edits
 // cannot bring within the ceilings is refused, never forwarded above them.
-func messagesBodyWithinCeilings(body []byte, req *anthropicapi.MessagesRequest, ceilings requestparams.Ceilings, alwaysThinks bool) ([]byte, error) {
+func messagesBodyWithinCeilingsWithMode(body []byte, req *anthropicapi.MessagesRequest, ceilings requestparams.Ceilings, alwaysThinks, defaultThinks bool) ([]byte, error) {
 	if ceilings.IsZero() {
 		return body, nil
 	}
-	body, err := lowerMessagesBody(body, req, ceilings, alwaysThinks)
+	body, err := lowerMessagesBody(body, req, ceilings, alwaysThinks, defaultThinks)
 	if err != nil {
 		return nil, core.NewInvalidRequestError("the request exceeds the limits of its user path and could not be lowered to them", err)
 	}
@@ -67,7 +77,7 @@ func messagesBodyWithinCeilings(body []byte, req *anthropicapi.MessagesRequest, 
 
 // lowerMessagesBody folds and lowers body, then reads the result back the
 // way the gateway decodes it: an edit that did not take fails here.
-func lowerMessagesBody(body []byte, req *anthropicapi.MessagesRequest, ceilings requestparams.Ceilings, alwaysThinks bool) ([]byte, error) {
+func lowerMessagesBody(body []byte, req *anthropicapi.MessagesRequest, ceilings requestparams.Ceilings, alwaysThinks, defaultThinks bool) ([]byte, error) {
 	body, folded := withSingleLimits(body)
 	if folded {
 		var err error
@@ -76,7 +86,7 @@ func lowerMessagesBody(body []byte, req *anthropicapi.MessagesRequest, ceilings 
 		}
 	}
 	body, efforts := withMessageEffortsWithin(body, ceilings.ReasoningEffort)
-	lowered, exceeds := anthropicapi.WithinCeilings(req, ceilings.ReasoningEffort, ceilings.OutputTokens, alwaysThinks)
+	lowered, exceeds := anthropicapi.WithinCeilingsWithOptions(req, ceilings.ReasoningEffort, ceilings.OutputTokens, alwaysThinks, defaultThinks, ceilings.CapDefaultReasoningEffort)
 	if !exceeds && !efforts {
 		return body, nil
 	}
@@ -92,7 +102,7 @@ func lowerMessagesBody(body []byte, req *anthropicapi.MessagesRequest, ceilings 
 	}
 	_, folded = withSingleLimits(body)
 	_, efforts = withMessageEffortsWithin(body, ceilings.ReasoningEffort)
-	if folded || efforts || messagesExceedCeilings(sent, ceilings, alwaysThinks) {
+	if folded || efforts || messagesExceedCeilingsWithMode(sent, ceilings, alwaysThinks, defaultThinks) {
 		return nil, errors.New("the lowered body is still above the ceilings")
 	}
 	return body, nil
@@ -169,7 +179,7 @@ func writeMessagesLimits(body []byte, req, lowered *anthropicapi.MessagesRequest
 		if thinking.Type == "enabled" {
 			body, err = setObjectMember(body, "thinking", "budget_tokens", []byte(strconv.Itoa(thinking.BudgetTokens)))
 		} else {
-			body, err = replaceTopLevelMember(body, "thinking", []byte(`{"type":"`+thinking.Type+`"}`))
+			body, err = spliceTopLevelMember(body, "thinking", []byte(`{"type":"`+thinking.Type+`"}`), true)
 		}
 		if err != nil {
 			return nil, err
