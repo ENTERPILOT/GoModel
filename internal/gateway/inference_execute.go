@@ -688,6 +688,7 @@ func executeResponsesUtility[Resp any](
 			if strings.TrimSpace(providerName) == "" {
 				ctx = core.WithProviderTypeSelector(ctx)
 			}
+			ctx = o.withWorkflowRetryRules(ctx, workflow, responsesRequestSelectorOf(req))
 			resp, err := invoke(router, ctx, route, req)
 			if err != nil {
 				if isUnsupportedNativeResponseUtilityError(err) {
