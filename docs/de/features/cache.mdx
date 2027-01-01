@@ -116,7 +116,7 @@ Der exakte Cache bildet einen Hash über:
 - die Guardrail-Kette, zu der der Request aufgelöst wird, über die Phasen Prompt,
   Response und Stream hinweg
 - den endgültigen Request-Body
-- den effektiven `user_path`, nur wenn `partition_by_user_path` aktiv ist (siehe unten)
+- den effektiven `user_path`, sofern `partition_by_user_path` nicht deaktiviert ist (siehe unten)
 
 Guardrails und Workflows beeinflussen die Cache-Schlüssel also, wenn sie den
 aufgelösten Workflow oder den endgültigen Body ändern, der durch die Ausführung
@@ -143,9 +143,9 @@ außen vor, weil sie die Antwort nicht verändern: `user` (bei Anthropic
 `metadata.user_id`), `metadata`, `safety_identifier`, `prompt_cache_key` und
 `prompt_cache_retention`. Claude Code sendet zum Beispiel für jede Sitzung eine
 neue Sitzungs-ID in `metadata.user_id`, und ein wiederholter, nicht gestreamter
-Request aus einer neuen Sitzung trifft trotzdem. Um Mandanten zu trennen, lässt sich der
-Cache nach `user_path` partitionieren (siehe unten); Aufrufer unter demselben Pfad teilen sich
-weiterhin Einträge.
+Request aus einer neuen Sitzung trifft trotzdem. Mandanten bleiben getrennt, weil
+der Cache standardmäßig nach `user_path` partitioniert ist (siehe unten); Aufrufer
+unter demselben Pfad teilen sich weiterhin Einträge.
 
 ## Woraus der Schlüssel des semantischen Caches besteht
 
@@ -154,6 +154,7 @@ exakte Übereinstimmung bei allem anderen:
 
 - Request-Pfad, aufgelöster Provider und aufgelöstes Modell, Guardrail-Kette und
   Embedder
+- den effektiven `user_path`, sofern `partition_by_user_path` nicht deaktiviert ist (siehe unten)
 - die früheren Gesprächsrunden sowie alle Nicht-Text-Teile der letzten
   Nutzernachricht
 - alle anderen Felder der obersten Ebene des Requests, etwa `temperature`,
@@ -208,31 +209,16 @@ erzeugt beim Start eine Warnung.
 
 ## Verhalten von `user_path`
 
-Standardmäßig ist `user_path` in keiner der beiden Cache-Ebenen Teil des
-Cache-Schlüssels.
-
-Das ist beabsichtigt. Haben zwei Requests am Ende denselben Pfad, denselben
-aufgelösten Workflow und denselben endgültigen Request-Body, können sie sich
-denselben Eintrag teilen, selbst wenn sie von unterschiedlichen
-`user_path`-Werten stammen; im semantischen Cache gilt das auch für ähnliche
-Prompts. Das ergibt die beste Trefferquote, bedeutet aber auch, dass ein Tenant
-eine für einen anderen Tenant gecachte Response erhalten kann.
+Standardmäßig ist `user_path` in beiden Ebenen Teil des Cache-Schlüssels
+(`partition_by_user_path: true`), sodass Aufrufer mit unterschiedlichen
+`user_path`-Werten keine exakten oder semantischen Cache-Einträge voneinander
+erhalten. Single-Tenant-Deployments ohne zugewiesene `user_path`-Werte teilen
+sich gemeinsam die Partition für den leeren Pfad — ohne Einbußen bei der
+Trefferquote.
 
 ### Cache nach `user_path` partitionieren
 
-Partitionierung aktivieren, wenn Aufrufer nicht die gecachten Responses
-der anderen erhalten dürfen, zum Beispiel wenn an einen `user_path` gebundene
-API-Keys unterschiedlichen Tenants gehören:
-
-```yaml
-cache:
-  response:
-    partition_by_user_path: true # Standard: false
-```
-
-Alternativ `RESPONSE_CACHE_PARTITION_BY_USER_PATH=true` setzen.
-
-Die Einstellung gilt für jede Cache-Ebene, die die oben genannten Endpunkte
+Die Partitionierung gilt für jede Cache-Ebene, die die oben genannten Endpunkte
 nutzen (Embeddings und System One nutzen nur den exakten Cache), mit und ohne
 Streaming:
 
@@ -244,6 +230,18 @@ Streaming:
 - Requests ohne `user_path` bilden eine eigene Partition, getrennt von `/`.
 - Jeder Pfad bezahlt seinen ersten Request selbst, die Trefferquote sinkt also,
   wenn Tenants dieselben Prompts senden.
+
+Gehören alle `user_path`-Werte zu einer vertrauenswürdigen Umgebung und sollen
+Aufrufer pfadübergreifend identische oder semantisch ähnliche Responses für eine
+höhere Trefferquote teilen, lässt sich die Partitionierung deaktivieren:
+
+```yaml
+cache:
+  response:
+    partition_by_user_path: false # Standard: true
+```
+
+Alternativ `RESPONSE_CACHE_PARTITION_BY_USER_PATH=false` setzen.
 
 <Warning>
   Die Isolation gilt nur zwischen API-Keys, die an einen `user_path` gebunden sind.

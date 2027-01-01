@@ -112,7 +112,7 @@ Cache dokładny hashuje:
 - łańcuch guardrails, do którego rozwiązuje się request, w fazach promptu,
   odpowiedzi i strumienia
 - końcowe body requestu
-- efektywny `user_path`, tylko gdy `partition_by_user_path` jest włączone (patrz niżej)
+- efektywny `user_path`, o ile `partition_by_user_path` nie jest wyłączone (patrz niżej)
 
 Oznacza to, że guardrails i workflow wpływają na klucze cache'u, gdy zmieniają
 rozwiązany workflow lub końcowe body przekazywane do wykonania.
@@ -137,8 +137,9 @@ zmieniają odpowiedzi: `user` (w API Anthropic `metadata.user_id`), `metadata`,
 `safety_identifier`, `prompt_cache_key` i `prompt_cache_retention`. Na przykład
 Claude Code wysyła w `metadata.user_id` nowy identyfikator sesji dla każdej
 sesji, a powtórzony niestreamowany request z nowej sesji nadal trafia w cache.
-Aby rozdzielić tenantów, włącz partycjonowanie cache'u według `user_path` (patrz
-niżej); wywołujący w obrębie tej samej ścieżki nadal współdzielą wpisy.
+Tenanci pozostają odizolowani, ponieważ cache jest domyślnie partycjonowany według
+`user_path` (patrz niżej); wywołujący w obrębie tej samej ścieżki nadal
+współdzielą wpisy.
 
 ## Na czym opiera się klucz cache'u semantycznego
 
@@ -147,6 +148,7 @@ i dokładnej zgodności wszystkiego innego:
 
 - ścieżki requestu, rozwiązanego providera i modelu, łańcucha guardraili
   i embeddera
+- efektywnego `user_path`, o ile `partition_by_user_path` nie jest wyłączone (patrz niżej)
 - wcześniejszych tur rozmowy oraz nietekstowych części ostatniej wiadomości
   użytkownika
 - wszystkich pozostałych pól najwyższego poziomu requestu, takich jak
@@ -198,29 +200,16 @@ generuje ostrzeżenie przy starcie.
 
 ## Zachowanie `user_path`
 
-Domyślnie `user_path` nie jest częścią klucza cache'u w żadnej z dwóch warstw.
-
-To zamierzone. Jeśli dwa requesty mają tę samą ścieżkę, rozwiązany workflow
-i końcowe body requestu, mogą współdzielić ten sam wpis, nawet jeśli pochodzą
-z różnych wartości `user_path`; w cache'u semantycznym dotyczy to także podobnych
-promptów. Współdzielenie daje najlepszy współczynnik trafień, ale oznacza też, że
-tenant może otrzymać odpowiedź zapisaną dla innego tenanta.
+Domyślnie `user_path` jest częścią klucza cache'u w obu warstwach
+(`partition_by_user_path: true`), więc wywołujący z różnymi wartościami
+`user_path` nie otrzymują nawzajem swoich wpisów z cache'u dokładnego ani
+semantycznego. Wdrożenia jednodzierżawcowe (single-tenant), które nie przypisują
+wartości `user_path`, współdzielą partycję pustej ścieżki bez utraty
+współczynnika trafień.
 
 ### Partycjonowanie cache'u według `user_path`
 
-Włącz partycjonowanie, gdy wywołujący nie mogą otrzymywać nawzajem swoich
-odpowiedzi z cache'u, na przykład gdy klucze API powiązane z `user_path` należą do
-różnych tenantów:
-
-```yaml
-cache:
-  response:
-    partition_by_user_path: true # domyślnie: false
-```
-
-Możesz też ustawić `RESPONSE_CACHE_PARTITION_BY_USER_PATH=true`.
-
-Ustawienie obejmuje każdą warstwę cache'u używaną przez powyższe endpointy
+Partycjonowanie obejmuje każdą warstwę cache'u używaną przez powyższe endpointy
 (embeddingi i System One używają tylko cache'u dokładnego), ze streamingiem i bez
 niego:
 
@@ -232,6 +221,18 @@ niego:
 - Requesty bez `user_path` tworzą własną partycję, oddzielną od `/`.
 - Każda ścieżka płaci za swój pierwszy request, więc współczynnik trafień spada, gdy
   tenanci wysyłają te same prompty.
+
+Gdy każda wartość `user_path` należy do zaufanego środowiska i chcesz, aby
+wywołujący z różnych ścieżek współdzielili identyczne lub semantycznie podobne
+odpowiedzi dla wyższego współczynnika trafień, wyłącz partycjonowanie:
+
+```yaml
+cache:
+  response:
+    partition_by_user_path: false # domyślnie: true
+```
+
+Możesz też ustawić `RESPONSE_CACHE_PARTITION_BY_USER_PATH=false`.
 
 <Warning>
   Izolacja działa tylko między kluczami API powiązanymi z `user_path`. Klucz główny

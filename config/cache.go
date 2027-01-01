@@ -61,7 +61,8 @@ type RedisResponseConfig struct {
 // ResponseCacheConfig holds configuration for response cache middleware.
 type ResponseCacheConfig struct {
 	// PartitionByUserPath gives each effective user path its own entries in both
-	// cache layers. Off by default: entries are shared across callers.
+	// cache layers. Enabled by default in Load so tenants do not share cached
+	// responses unless an operator explicitly opts out.
 	PartitionByUserPath bool                 `yaml:"partition_by_user_path" env:"RESPONSE_CACHE_PARTITION_BY_USER_PATH"`
 	Simple              *SimpleCacheConfig   `yaml:"simple"`
 	Semantic            *SemanticCacheConfig `yaml:"semantic"`
