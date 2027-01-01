@@ -95,18 +95,20 @@ func TestChatCompletion_AdaptsEffortAndTopP(t *testing.T) {
 func TestSamplingForResponses(t *testing.T) {
 	temperature := 0.3
 	tests := []struct {
-		name string
-		req  core.ChatRequest
-		want *float64
+		name               string
+		req                core.ChatRequest
+		disableModelPolicy bool
+		want               *float64
 	}{
 		{name: "reasoning model", req: core.ChatRequest{Model: "gpt-6-luna", Reasoning: &core.Reasoning{Effort: "low"}}},
 		{name: "reasoning off", req: core.ChatRequest{Model: "gpt-6-luna", Reasoning: &core.Reasoning{Effort: "none"}}, want: &temperature},
 		{name: "none not accepted", req: core.ChatRequest{Model: "gpt-6-astra", Reasoning: &core.Reasoning{Effort: "none"}}},
 		{name: "non-reasoning model", req: core.ChatRequest{Model: "gpt-4o"}, want: &temperature},
+		{name: "provider policy keeps sampling", req: core.ChatRequest{Model: "gpt-6-luna", Reasoning: &core.Reasoning{Effort: "high"}}, disableModelPolicy: true, want: &temperature},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, samplingForResponses(&tt.req, &temperature))
+			assert.Equal(t, tt.want, samplingForResponses(&tt.req, &temperature, tt.disableModelPolicy))
 		})
 	}
 }
