@@ -165,6 +165,11 @@ Każda warstwa jest nakładana na poprzednią, więc provider zadeklarowany w
 `config.yaml` i nadpisany zmiennymi środowiskowymi nadal liczy się jako
 pochodzący z pliku.
 
+Wyjątek: dla providera YAML o innej nazwie, na przykład `alpha` typu `openai`,
+jawne ustawienie `providers.alpha.resilience.circuit_breaker.enabled` ma
+pierwszeństwo przed `OPENAI_CIRCUIT_BREAKER_ENABLED`; provider o pasującej
+nazwie nadal używa wartości ze zmiennej środowiskowej.
+
 ## Walidacja przy uruchamianiu
 
 Konfiguracja deklaratywna jest parsowana ściśle: nieznany klucz to błąd
@@ -261,7 +266,8 @@ services:
 
 <Tip>
   Jeśli zarówno zmienne środowiskowe, jak i YAML definiują to samo ustawienie,
-  wygrywa zmienna środowiskowa.
+  wygrywa zmienna środowiskowa. Wyjątek: dla providera o innej nazwie zmienna
+  bez sufiksu nie nadpisuje jawnej wartości breakera w YAML.
 </Tip>
 
 Jeśli zamontowana ścieżka istnieje, ale nie da się jej odczytać – najczęściej
@@ -308,12 +314,27 @@ Wcinaj wpisy providerów o dwie spacje pod `providers:`. Przed wprowadzeniem
 błędu. Z `CONFIG_STRICT=false` uruchamia się z zerem providerów z YAML i
 jednym ostrzeżeniem na każdy klucz bez wcięcia.
 
-### Odporność na awarie per provider można ustawić tylko w YAML
+### Odporność na awarie per provider można ustawić głównie tylko w YAML
 
 Mechanizm nadpisywania przez zmienne środowiskowe pomija pola typu `map`.
 `RETRY_MAX_RETRIES` zmienia globalną wartość domyślną dla wszystkich
 providerów, ale nie może dotyczyć pojedynczego providera. Strojenie per
-provider wymaga bloku `providers.<name>.resilience:` w `config.yaml`.
+provider wymaga bloku `providers.<name>.resilience:` w `config.yaml`;
+wyjątkiem jest `resilience.circuit_breaker.enabled`, który akceptuje też
+`<PROVIDER>[_SUFFIX]_CIRCUIT_BREAKER_ENABLED`. Zmienna bez sufiksu dotyczy
+providera o nazwie typu, jeśli ma on oczekiwany typ. Jeśli ta nazwa nie istnieje
+albo należy do providera innego typu i istnieje dokładnie jeden inny provider
+tego typu, dotyczy tego providera. Zmienna z sufiksem dotyczy providera o nazwie
+`<type>-<suffix>` i nie
+ma fallbacku. Zmienna może utworzyć nieistniejącego providera tylko wtedy, gdy
+dodatkowo go konfiguruje i podaje base URL, jeśli jest wymagany. Sama zmienna
+breakera może aktualizować istniejącego providera, nawet jeśli jego typ wymaga
+klucza API, ale nie tworzy go. Provider pozostaje w konfiguracji, jeśli jego typ
+pozwala na pracę bez klucza, jego klucz API jest ustawiony albo provider używa
+workload identity. Providerzy Vertex są również
+zachowywani z base URL lub parą projekt/lokalizacja przy użyciu ADC albo z
+uwierzytelnianiem konta usługi, gdy ustawione są także `SERVICE_ACCOUNT_FILE`,
+`SERVICE_ACCOUNT_JSON` lub `SERVICE_ACCOUNT_JSON_BASE64`.
 
 ### Częściowy YAML pozostawia resztę z wartościami domyślnymi
 

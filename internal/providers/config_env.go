@@ -115,6 +115,7 @@ const (
 	providerEnvFieldProxyURL
 	providerEnvFieldSessionStickyKeys
 	providerEnvFieldBillable
+	providerEnvFieldCircuitBreakerEnabled
 	providerEnvFieldInferenceObjective
 	providerEnvFieldFairnessFromUserPath
 	providerEnvFieldModelFilterInclude
@@ -173,6 +174,7 @@ type providerEnvValues struct {
 	ModelFilterMaxPrice      *float64
 	SessionStickyKeys        *bool
 	Billable                 *bool
+	CircuitBreakerEnabled    *bool
 	FairnessFromUserPath     *bool
 	WorkloadIdentity         config.WorkloadIdentityConfig
 	// VertexLabels is VERTEX_LABELS parsed; it replaces vertex_labels whole.
@@ -317,6 +319,7 @@ func (v providerEnvValues) empty() bool {
 		len(v.VertexLabels) == 0 &&
 		v.SessionStickyKeys == nil &&
 		v.Billable == nil &&
+		v.CircuitBreakerEnabled == nil &&
 		v.FairnessFromUserPath == nil &&
 		len(v.Models) == 0 &&
 		strings.TrimSpace(v.ModelsMode) == "" &&
@@ -326,6 +329,21 @@ func (v providerEnvValues) empty() bool {
 		// A malformed value counts as set so the group is not dropped
 		// before apply can fail on it.
 		v.invalid == nil
+}
+
+// breakerOnly reports whether the group carries no provider-defining settings
+// other than the circuit-breaker override. It recognizes an unresolved
+// breaker reference so a vacant provider target does not resolve or create it.
+func (v providerEnvValues) breakerOnly() bool {
+	for field := range v.pending {
+		if field != providerEnvFieldCircuitBreakerEnabled {
+			return false
+		}
+	}
+	withoutBreaker := v
+	withoutBreaker.CircuitBreakerEnabled = nil
+	withoutBreaker.pending = nil
+	return withoutBreaker.empty()
 }
 
 func providerEnvSources(providerType string, spec DiscoveryConfig) []providerEnvSource {
@@ -469,6 +487,13 @@ func (v *providerEnvValues) setField(field providerEnvField, index int, key, val
 			// The value is left out: it may have come from a secret reference.
 			v.invalid = fmt.Errorf("%s: value is not a boolean", key)
 		}
+	case providerEnvFieldCircuitBreakerEnabled:
+		if parsed, err := strconv.ParseBool(strings.TrimSpace(value)); err == nil {
+			v.CircuitBreakerEnabled = &parsed
+		} else if v.invalid == nil {
+			// The value is left out: it may have come from a secret reference.
+			v.invalid = fmt.Errorf("%s: value is not a boolean", key)
+		}
 	case providerEnvFieldInferenceObjective:
 		v.InferenceObjective = value
 	case providerEnvFieldFairnessFromUserPath:
@@ -543,6 +568,7 @@ func parseProviderEnvKey(prefix, key string, spec DiscoveryConfig) (string, prov
 	}{
 		{name: "SESSION_STICKY_KEYS", field: providerEnvFieldSessionStickyKeys},
 		{name: "BILLABLE", field: providerEnvFieldBillable},
+		{name: "CIRCUIT_BREAKER_ENABLED", field: providerEnvFieldCircuitBreakerEnabled},
 		{name: "PROXY_URL", field: providerEnvFieldProxyURL},
 		{name: "API_VERSION", field: providerEnvFieldAPIVersion},
 		{name: "BASE_URL", field: providerEnvFieldBaseURL},
@@ -660,12 +686,27 @@ func applyUnsuffixedProviderEnvVars(overlay *providerOverlay, providerType strin
 	if values.empty() {
 		return nil
 	}
+	if values.invalid != nil {
+		return values.invalid
+	}
 
 	result := overlay.providers
 	candidates := envOverlayCandidates(result, providerType, source)
 	switch len(candidates) {
 	case 0:
+		if existing, exists := result[source.DefaultName]; exists &&
+			!rawProviderMatchesType(existing, providerType) {
+			slog.Warn("provider env vars ignored: a provider with the type name already uses another type",
+				"env_prefix", source.Prefix,
+				"provider", source.DefaultName,
+				"configured_type", existing.Type,
+				"expected_type", providerType)
+			return nil
+		}
 		if spec.RequireBaseURL && values.BaseURL == "" {
+			return nil
+		}
+		if values.breakerOnly() {
 			return nil
 		}
 		return overlay.apply(source.DefaultName, values, func(v providerEnvValues) config.RawProviderConfig {
@@ -707,6 +748,9 @@ func applySuffixedProviderEnvVars(overlay *providerOverlay, providerType string,
 	if values.empty() {
 		return nil
 	}
+	if values.invalid != nil {
+		return values.invalid
+	}
 
 	targetKey := providerNameForEnvSuffix(source, suffix)
 	if targetKey == "" {
@@ -725,6 +769,9 @@ func applySuffixedProviderEnvVars(overlay *providerOverlay, providerType string,
 	if spec.RequireBaseURL && values.BaseURL == "" {
 		return nil
 	}
+	if values.breakerOnly() {
+		return nil
+	}
 
 	return overlay.apply(targetKey, values, func(v providerEnvValues) config.RawProviderConfig {
 		return v.rawConfig(providerType, spec)
@@ -737,6 +784,12 @@ func (v providerEnvValues) rawConfig(providerType string, spec DiscoveryConfig) 
 	primary := ""
 	if len(keys) > 0 {
 		primary = keys[0]
+	}
+	var resilience *config.RawResilienceConfig
+	if v.CircuitBreakerEnabled != nil {
+		resilience = &config.RawResilienceConfig{
+			CircuitBreaker: &config.RawCircuitBreakerConfig{Enabled: v.CircuitBreakerEnabled},
+		}
 	}
 	return config.RawProviderConfig{
 		Type:                     providerType,
@@ -762,6 +815,7 @@ func (v providerEnvValues) rawConfig(providerType string, spec DiscoveryConfig) 
 		ModelFilter:              v.modelFilter(),
 		SessionStickyKeys:        v.SessionStickyKeys,
 		Billable:                 v.Billable,
+		Resilience:               resilience,
 		WorkloadIdentity:         v.WorkloadIdentity,
 	}
 }
@@ -834,6 +888,21 @@ func overlayProviderEnvValues(existing config.RawProviderConfig, values provider
 	}
 	if values.Billable != nil {
 		existing.Billable = values.Billable
+	}
+	if values.CircuitBreakerEnabled != nil {
+		if existing.Resilience == nil {
+			existing.Resilience = &config.RawResilienceConfig{}
+		} else {
+			resilience := *existing.Resilience
+			existing.Resilience = &resilience
+		}
+		if existing.Resilience.CircuitBreaker == nil {
+			existing.Resilience.CircuitBreaker = &config.RawCircuitBreakerConfig{}
+		} else {
+			circuitBreaker := *existing.Resilience.CircuitBreaker
+			existing.Resilience.CircuitBreaker = &circuitBreaker
+		}
+		existing.Resilience.CircuitBreaker.Enabled = values.CircuitBreakerEnabled
 	}
 	if len(values.Models) > 0 {
 		existing.Models = rawProviderModelsFromIDs(values.Models)
@@ -915,6 +984,7 @@ func (v providerEnvValues) withoutFieldsSetBy(existing config.RawProviderConfig)
 
 	drop("session_sticky_keys", providerEnvFieldSessionStickyKeys, v.SessionStickyKeys != nil, existing.SessionStickyKeys != nil, func() { v.SessionStickyKeys = nil })
 	drop("billable", providerEnvFieldBillable, v.Billable != nil, existing.Billable != nil, func() { v.Billable = nil })
+	drop("resilience.circuit_breaker.enabled", providerEnvFieldCircuitBreakerEnabled, v.CircuitBreakerEnabled != nil, rawProviderCircuitBreakerEnabledSet(existing), func() { v.CircuitBreakerEnabled = nil })
 	drop("fairness_from_user_path", providerEnvFieldFairnessFromUserPath, v.FairnessFromUserPath != nil, existing.FairnessFromUserPath != nil, func() { v.FairnessFromUserPath = nil })
 	drop("vertex_labels", providerEnvFieldVertexLabels, len(v.VertexLabels) > 0, len(existing.VertexLabels) > 0, func() { v.VertexLabels = nil })
 	drop("models", providerEnvFieldModels, len(v.Models) > 0, rawProviderHasResolvedModel(existing), func() { v.Models = nil })
@@ -934,6 +1004,10 @@ func rawProviderHasResolvedModel(cfg config.RawProviderConfig) bool {
 
 func rawProviderHasAPIKey(cfg config.RawProviderConfig) bool {
 	return providerValueSet(cfg.APIKey) || slices.ContainsFunc(cfg.APIKeys, providerValueSet)
+}
+
+func rawProviderCircuitBreakerEnabledSet(cfg config.RawProviderConfig) bool {
+	return cfg.Resilience != nil && cfg.Resilience.CircuitBreaker != nil && cfg.Resilience.CircuitBreaker.Enabled != nil
 }
 
 func providerNameForEnvSuffix(source providerEnvSource, suffix string) string {
