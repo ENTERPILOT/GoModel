@@ -1,7 +1,9 @@
 package versioncheck
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -78,6 +80,39 @@ func TestSafeURLKeepsOnlySchemeAndHost(t *testing.T) {
 
 			for _, secret := range []string{"hunter2", "token=abc", "s3cr3t"} {
 				require.NotContains(t, got, secret, "SafeURL(%q) leaked %q", tt.raw, secret)
+			}
+		})
+	}
+}
+
+// net/http and net/url quote the whole request URL in their errors, so a
+// failed request must not carry it into the returned error or the log line.
+func TestRefreshErrorOmitsManifestURL(t *testing.T) {
+	refused := httptest.NewServer(http.NotFoundHandler())
+	refused.Close()
+
+	tests := []struct {
+		name string
+		url  string
+	}{
+		{"unreachable mirror", refused.URL + "/s3cr3t-path/version?token=abc"},
+		{"unparseable url", "https://mirror.test:bad/s3cr3t-path/version?token=abc"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			checker := New(Config{Enabled: true, URL: tt.url, App: "GoModel", Version: "0.1.81"})
+			_, err := checker.Refresh(context.Background(), Beacon{})
+			require.Error(t, err)
+			require.Contains(t, logs.String(), "version check failed")
+
+			for _, secret := range []string{"token=abc", "s3cr3t"} {
+				assert.NotContains(t, err.Error(), secret)
+				assert.NotContains(t, logs.String(), secret)
 			}
 		})
 	}
