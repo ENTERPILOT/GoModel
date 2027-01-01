@@ -62,6 +62,20 @@ Grok-Varianten mit `-non-reasoning`, die Coding-Familie `grok-build`, `grok-2` u
 `grok-3-mini` akzeptiert einen Aufwand). Bei unbekannten Modell-IDs bleibt das Feld erhalten,
 sodass ein neues Reasoning-Modell funktioniert, bevor GoModel es kennt.
 
+## Stop-Sequenzen und Penalties
+
+Grok-Modelle lehnen `presence_penalty` und `frequency_penalty` mit einem 400 ab, und fast alle
+lehnen auch `stop` ab – einschließlich der Varianten mit `-non-reasoning`. Bei Chat Completions
+entfernt GoModel die beiden Penalties und emuliert `stop` für jedes xAI-Modell: Die Sequenzen
+werden aus dem Request entfernt und die Antwort (gepuffert oder gestreamt) wird an der ersten
+Sequenz abgeschnitten, mit `finish_reason` `stop`. Anthropic-Messages-Clients, die
+`stop_sequences` senden, erhalten `stop_reason` `stop_sequence`. Eine Choice, die Tools aufruft,
+wird nicht abgeschnitten.
+
+Das Modell sieht die Stop-Sequenz nicht, generiert also darüber hinaus weiter, und xAI berechnet
+diese Tokens: `stop` verkürzt die Antwort, nicht die Kosten. Mit `max_tokens` lassen sich die
+Kosten begrenzen.
+
 ## Prompt-Cache-Affinität
 
 xAI routet die Requests einer Konversation über den Header `x-grok-conv-id` an denselben Server;

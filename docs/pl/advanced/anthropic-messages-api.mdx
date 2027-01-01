@@ -274,8 +274,9 @@ Anthropic, które nie mają kanonicznego odpowiednika, nie są zachowywane od po
 - **`stop_sequences`** są respektowane u każdego providera. Providerzy, którzy natywnie
   raportują dopasowaną sekwencję (Anthropic), zwracają pełny kontrakt:
   `stop_reason: "stop_sequence"` wraz z wartością `stop_sequence`; tak samo
-  modele reasoning OpenAI (GPT-5 i nowsze, seria o), w których GoModel sam przycina
-  wyjście, ponieważ OpenAI odrzuca dla nich `stop`. Inne modele z rodziny OpenAI
+  modele reasoning OpenAI (GPT-5 i nowsze, seria o) oraz modele Grok od xAI, w których
+  GoModel sam przycina wyjście, ponieważ provider odrzuca dla nich `stop`. Inne modele
+  z rodziny OpenAI
   nie odróżniają w `finish_reason` zatrzymania przez parametr stop od naturalnego
   zakończenia, więc ich odpowiedzi raportują `stop_reason: "end_turn"` (wyjście
   jest nadal poprawnie przycięte). OpenAI (poza wymienionymi wyżej modelami

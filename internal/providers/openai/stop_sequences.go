@@ -27,6 +27,18 @@ func takeStopSequences(req *core.ChatRequest) (*core.ChatRequest, []string, erro
 	if req == nil || !isReasoningChatModel(req.Model) {
 		return req, nil, nil
 	}
+	return TakeStopSequences(req)
+}
+
+// TakeStopSequences removes stop from a request and returns the sequences to
+// emulate with ApplyStopSequences or NewStopSequenceStream. It is for
+// OpenAI-compatible providers whose models reject the stop parameter; the
+// caller decides which models those are. A request without stop is returned
+// unchanged.
+func TakeStopSequences(req *core.ChatRequest) (*core.ChatRequest, []string, error) {
+	if req == nil {
+		return req, nil, nil
+	}
 	raw := bytes.TrimSpace(req.ExtraFields.Lookup("stop"))
 	if len(raw) == 0 {
 		return req, nil, nil
@@ -88,6 +100,7 @@ func applyStopSequences(resp *core.ChatResponse, stops []string) {
 			continue
 		}
 		choice.Message.Content = text[:at]
+		choice.Logprobs = nil
 		if len(choice.Message.ToolCalls) == 0 {
 			choice.FinishReason = "stop"
 			choice.StopSequence = stop
@@ -118,6 +131,18 @@ type stopChoiceState struct {
 	pending      string
 	stop         string // the matched stop sequence, once the text is cut
 	sawToolCalls bool
+}
+
+// ApplyStopSequences cuts a chat response at the stop sequences returned by
+// TakeStopSequences.
+func ApplyStopSequences(resp *core.ChatResponse, stops []string) {
+	applyStopSequences(resp, stops)
+}
+
+// NewStopSequenceStream wraps a chat completion SSE body so its text ends at
+// the first of the stop sequences returned by TakeStopSequences.
+func NewStopSequenceStream(body io.ReadCloser, stops []string) io.ReadCloser {
+	return newStopSequenceStream(body, stops)
 }
 
 func newStopSequenceStream(body io.ReadCloser, stops []string) io.ReadCloser {
@@ -231,10 +256,13 @@ func (s *stopSequenceStream) rewriteChoice(choice map[string]any) {
 	switch {
 	case state.stop != "":
 		delete(delta, "content") // the text ended at the stop sequence
+		delete(choice, "logprobs")
 	case hasContent || state.pending != "":
+		hadPending := state.pending != ""
 		text := state.pending + content
 		if at, stop := firstStop(text, s.stops); at >= 0 {
 			delta["content"], state.pending, state.stop = text[:at], "", stop
+			delete(choice, "logprobs")
 			break
 		}
 		emit := len(text) - s.holdBack
@@ -246,6 +274,9 @@ func (s *stopSequenceStream) rewriteChoice(choice map[string]any) {
 			emit--
 		}
 		delta["content"], state.pending = text[:emit], text[emit:]
+		if hadPending || state.pending != "" {
+			delete(choice, "logprobs")
+		}
 	}
 	if choice["finish_reason"] != nil && state.stop != "" && !state.sawToolCalls {
 		choice["finish_reason"] = "stop"

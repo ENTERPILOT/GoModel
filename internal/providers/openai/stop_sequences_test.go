@@ -254,3 +254,55 @@ func TestStopSequenceStream_FlushesAtEnd(t *testing.T) {
 		})
 	}
 }
+
+// Logprobs are dropped whenever stop-sequence emulation cuts or shifts a
+// choice's text, and kept when the text is untouched.
+func TestStopSequences_DropsLogprobsOnCut(t *testing.T) {
+	t.Run("blocking", func(t *testing.T) {
+		lp := json.RawMessage(`{"content":[{"token":"hello","logprob":-0.1}]}`)
+		resp := &core.ChatResponse{Choices: []core.Choice{
+			{Message: core.ResponseMessage{Role: "assistant", Content: "hello END world"}, Logprobs: lp},
+			{Index: 1, Message: core.ResponseMessage{Role: "assistant", Content: "untouched"}, Logprobs: lp},
+		}}
+		applyStopSequences(resp, []string{"END"})
+		assert.Equal(t, "hello ", resp.Choices[0].Message.Content)
+		assert.Nil(t, resp.Choices[0].Logprobs)
+		assert.Equal(t, "untouched", resp.Choices[1].Message.Content)
+		assert.Equal(t, lp, resp.Choices[1].Logprobs)
+	})
+
+	t.Run("stream", func(t *testing.T) {
+		lpChunk := func(content string, finish any) string {
+			c := map[string]any{
+				"index":         0,
+				"delta":         map[string]any{"content": content},
+				"finish_reason": finish,
+				"logprobs":      map[string]any{"content": []any{map[string]any{"token": content, "logprob": -0.1}}},
+			}
+			raw, err := json.Marshal(map[string]any{"id": "chatcmpl-1", "object": "chat.completion.chunk", "choices": []any{c}})
+			require.NoError(t, err)
+			return "data: " + string(raw) + "\n\n"
+		}
+		// Multi-byte stop: chunk 1 holds back, chunk 2 cuts, chunk 3 is after cut.
+		upstream := lpChunk("hello E", nil) + lpChunk("ND world", nil) + lpChunk("more", "stop") + "data: [DONE]\n\n"
+		stream := newStopSequenceStream(io.NopCloser(strings.NewReader(upstream)), []string{"END"})
+		body, err := io.ReadAll(stream)
+		require.NoError(t, err)
+		assert.NotContains(t, string(body), `"logprobs"`)
+
+		// Repeated equal chunks under hold-back: chunk 2 emits chunk 1's held-back
+		// "EN" while holding its own "EN" (which chunk 3 cuts); logprobs must still be dropped.
+		repeated := lpChunk("EN", nil) + lpChunk("EN", nil) + lpChunk("D", "stop") + "data: [DONE]\n\n"
+		streamRep := newStopSequenceStream(io.NopCloser(strings.NewReader(repeated)), []string{"END"})
+		bodyRep, err := io.ReadAll(streamRep)
+		require.NoError(t, err)
+		assert.NotContains(t, string(bodyRep), `"logprobs"`)
+
+		// Single-byte stop with no match: text is untouched so logprobs remain.
+		untouched := lpChunk("hello", "stop") + "data: [DONE]\n\n"
+		stream2 := newStopSequenceStream(io.NopCloser(strings.NewReader(untouched)), []string{"!"})
+		body2, err := io.ReadAll(stream2)
+		require.NoError(t, err)
+		assert.Contains(t, string(body2), `"logprobs"`)
+	})
+}
