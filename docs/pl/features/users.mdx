@@ -234,7 +234,8 @@ mieści się w limicie, najpierw obniża limit requestu, więc limit nigdy nie
 podnosi wartości wysłanej przez klienta. Limit effortu tylko
 obniża effort, który request niesie, i
 nigdy go nie dodaje, bo dodany effort włączyłby reasoning w requestach, które o
-to nie prosiły. Request bez effortu działa więc z domyślnym ustawieniem modelu,
+to nie prosiły. Domyślnie trasy w kształcie OpenAI wysyłają `low`, gdy effort jest pominięty;
+na `/messages` request bez effortu działa z domyślnym ustawieniem modelu,
 a model, który nie potrafi myśleć mniej niż na pewnym poziomie (Gemini 3 i 4,
 OpenAI seria o, OpenCode Zen, Claude Fable 5.x, Mythos 5.x i Opus 5.5), dostaje
 ten poziom także przy niższym limicie. Model, który przyjmuje tylko część

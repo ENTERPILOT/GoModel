@@ -633,3 +633,71 @@ func TestLoadEnvToggles(t *testing.T) {
 		})
 	}
 }
+
+func TestUsesMessagesEndpoint(t *testing.T) {
+	for endpoint, want := range map[string]bool{
+		"messages":              true,
+		"/messages?beta=true":   true,
+		"messages/count_tokens": true,
+		"chat/completions":      false,
+		"responses":             false,
+		"other/messages":        false,
+		"messages-other":        false,
+		"v1/messages":           false,
+		"":                      false,
+	} {
+		t.Run(endpoint, func(t *testing.T) {
+			assert.Equal(t, want, usesMessagesEndpoint(endpoint))
+		})
+	}
+}
+
+func TestPassthrough_MessagesUsesAnthropicAuthentication(t *testing.T) {
+	server, capture := headerServer(t)
+	ctx := core.WithSessionID(context.Background(), "session-messages")
+
+	resp, err := newTestProvider(server.URL, server.Client()).Passthrough(ctx, &core.PassthroughRequest{
+		Method:   http.MethodPost,
+		Endpoint: "messages?beta=true",
+		Body:     io.NopCloser(strings.NewReader(`{"model":"claude-sonnet-5-5","max_tokens":32,"messages":[]}`)),
+		Headers: http.Header{
+			"Content-Type":  {"application/json"},
+			"Authorization": {"Bearer caller-supplied"},
+			"X-Api-Key":     {"caller-supplied"},
+			"X_Api_Key":     {"caller-supplied"},
+			"Cookie":        {"session=caller-supplied"},
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	req := capture.Last(t)
+	assert.Equal(t, "/messages", req.Path)
+	assert.Equal(t, "true", req.Query.Get("beta"))
+	assert.Equal(t, "sk-commandcode", req.Header.Get("x-api-key"))
+	assert.Empty(t, req.Header.Get("Authorization"))
+	assert.Empty(t, req.Header.Get("X_Api_Key"))
+	assert.Empty(t, req.Header.Get("Cookie"))
+	assert.NotEmpty(t, req.Header.Get("anthropic-version"))
+	assert.Equal(t, "session-messages", req.Header.Get(sessionHeader))
+}
+
+func TestPassthrough_MessagesWithoutHeaderHookUsesAnthropicAuthentication(t *testing.T) {
+	server, capture := headerServer(t)
+	p := newTestProvider(server.URL, server.Client())
+	p.headers = nil
+
+	resp, err := p.Passthrough(context.Background(), &core.PassthroughRequest{
+		Method:   http.MethodPost,
+		Endpoint: "messages",
+		Body:     io.NopCloser(strings.NewReader(`{"model":"claude-sonnet-5-5","max_tokens":32,"messages":[]}`)),
+		Headers:  http.Header{"Content-Type": {"application/json"}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	req := capture.Last(t)
+	assert.Equal(t, "/messages", req.Path)
+	assert.Equal(t, "sk-commandcode", req.Header.Get("x-api-key"))
+	assert.Empty(t, req.Header.Get("Authorization"))
+}

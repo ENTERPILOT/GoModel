@@ -248,8 +248,9 @@ gesendet; liegt es innerhalb der Obergrenze, senkt es zuvor das Limit des
 Requests, sodass eine Obergrenze nie ein vom Client gesendetes Limit anhebt. Die
 Effort-Obergrenze senkt nur einen Effort, den der Request mitbringt, und fügt
 nie einen hinzu, weil ein hinzugefügter Effort Reasoning für Requests
-einschalten würde, die nicht danach gefragt haben. Ein Request ohne Effort
-läuft daher mit dem Standard des Modells, und ein Modell, das nicht unter eine
+einschalten würde, die nicht danach gefragt haben. Standardmäßig senden die
+OpenAI-förmigen Routen `low`, wenn kein Effort angegeben ist; auf `/messages`
+läuft ein Request ohne Effort mit dem Standard des Modells, und ein Modell, das nicht unter eine
 bestimmte Stufe denken kann (Gemini 3 und 4, OpenAI o-Serie, OpenCode Zen,
 Claude Fable 5.x, Mythos 5.x und Opus 5.5), erhält diese Stufe auch unter einer
 niedrigeren Obergrenze. Ein Modell, das nur einige der Stufen kennt, erhält die

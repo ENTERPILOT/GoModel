@@ -154,19 +154,23 @@ func normalizeReasoningEffort(effort string) string {
 }
 
 // effortLevels are the levels the ceiling clamp may send, in ascending
-// order. "off" is deliberately absent: it is accepted per-model only
-// (deepseek/hy4/mimo), so the clamp must never introduce it — a client or
-// ceiling "none" that maps to "off" is the upstream's to judge (400
-// unsupported_value on glm/ember/kimi), never the clamp's invention.
+// order. Neither "none" nor "off" belongs here: Command Code refuses
+// "none" verbatim, and "off" only some models accept (400
+// unsupported_value on glm/ember/kimi, measured 2026-12-29), so the
+// clamp must never invent either — only an explicit client "none"
+// maps to "off" through normalizeReasoningEffort.
 var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+
+const adapterEffortFloor = "low"
 
 // withinEffortCeiling keeps the effort this adapter sends within the
 // effort ceiling of the caller's policy. The gateway lowers the client's
 // effort, but the adapter then injects defaultEffort into a request that
 // set none and rounds levels it does not know. When that would exceed the
 // ceiling, the request gets the highest accepted level at or below it;
-// "low" when the ceiling is below every level: the adapter's own floor,
-// since the clamp may not invent "off" (see effortLevels).
+// "low" when the ceiling is below every level, and always under a
+// "none" ceiling (adapterEffortFloor), since the clamp may not invent
+// "off" (see effortLevels); every sent effort floors under "none", other ceilings pass "off" through.
 func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffort string) *core.ChatRequest {
 	ceiling := core.RequestCeilingsFromContext(ctx).ReasoningEffort
 	if req == nil || ceiling == "" {
@@ -174,32 +178,16 @@ func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffo
 	}
 	sent := upstreamEffort(req, defaultEffort)
 	limit := requestparams.EffortRank(ceiling)
-	// Only a "none" ceiling floors a client "none": the gateway rewrites
-	// a request that exceeds a "none" ceiling to "none" itself (see
-	// gateway efforts), and at this point a gateway-set "none" is
-	// indistinguishable from a client's own within-ceiling "none", so
-	// both keep the floor rather than becoming upstream "off"
-	// (glm/ember/kimi refuse it) — clamp it to the adapter's floor level
-	// instead, the same result the injected default gives ("low"). The
-	// floor keys on the raw effort, not the normalized "off", so an
-	// explicit client "off" (raw "off") is never floored. Under any
-	// other ceiling the gateway leaves an explicit client "none"
-	// ("thinking off") untouched, so it keeps its meaning and maps to
-	// "off" for the upstream to judge; without a ceiling (handled above
-	// by the empty-check) the same applies.
-	if strings.EqualFold(ceiling, "none") {
-		if raw := rawEffort(req); strings.EqualFold(strings.TrimSpace(raw), "none") && sent == "off" {
-			adapted := *req
-			if req.Reasoning != nil {
-				reasoning := *req.Reasoning
-				reasoning.Effort = effortLevels[0]
-				adapted.Reasoning = &reasoning
-			} else {
-				adapted.Reasoning = &core.Reasoning{Effort: effortLevels[0]}
-			}
-			adapted.ExtraFields = req.ExtraFields.Without("reasoning_effort")
-			return &adapted
-		}
+	if limit < 0 {
+		return req
+	}
+	if sent == "" {
+		// An empty sent effort stays unsent: a ceiling never turns reasoning on.
+		return req
+	}
+	// Under "none" every sent effort floors to "low" because gateway-set and client "none" are indistinguishable and "off" is refused upstream.
+	if strings.EqualFold(strings.TrimSpace(ceiling), "none") {
+		return chatRequestWithEffort(req, adapterEffortFloor)
 	}
 	// upstreamEffort already normalizes the nested and flat shapes
 	// ("none"→"off"), so a within-ceiling normalized effort needs no
@@ -208,9 +196,6 @@ func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffo
 	// pass-through by design — like the nested branch — and are never
 	// rewritten upward: EffortRank returns -1 for them, which must not
 	// be read as "over the ceiling".
-	if sent == "" {
-		return req
-	}
 	rank := requestparams.EffortRank(sent)
 	if rank < 0 || rank <= limit {
 		return req
@@ -221,13 +206,20 @@ func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffo
 			within = level
 		}
 	}
+	return chatRequestWithEffort(req, within)
+}
+
+// chatRequestWithEffort returns a copy of req with effort set in the
+// nested reasoning object (other fields preserved) and the flat field
+// stripped, so the adapter sends exactly this level.
+func chatRequestWithEffort(req *core.ChatRequest, effort string) *core.ChatRequest {
 	adapted := *req
 	if req.Reasoning != nil {
 		reasoning := *req.Reasoning
-		reasoning.Effort = within
+		reasoning.Effort = effort
 		adapted.Reasoning = &reasoning
 	} else {
-		adapted.Reasoning = &core.Reasoning{Effort: within}
+		adapted.Reasoning = &core.Reasoning{Effort: effort}
 	}
 	adapted.ExtraFields = req.ExtraFields.Without("reasoning_effort")
 	return &adapted
@@ -247,23 +239,6 @@ func upstreamEffort(req *core.ChatRequest, defaultEffort string) string {
 		return normalizeReasoningEffort(flat)
 	}
 	return defaultEffort
-}
-
-// rawEffort is the effort exactly as the caller sent it (nested shape
-// wins, then the flat field), before normalizeReasoningEffort — the
-// ceiling floor needs it to tell a gateway-set "none" from an explicit
-// client "off". "" when the request sets no effort at all.
-func rawEffort(req *core.ChatRequest) string {
-	if req.Reasoning != nil && strings.TrimSpace(req.Reasoning.Effort) != "" {
-		return req.Reasoning.Effort
-	}
-	if raw := req.ExtraFields.Lookup("reasoning_effort"); raw != nil {
-		var flat string
-		if json.Unmarshal(raw, &flat) == nil {
-			return flat
-		}
-	}
-	return ""
 }
 
 // loadDefaultReasoningEffort resolves the effort injected for requests
