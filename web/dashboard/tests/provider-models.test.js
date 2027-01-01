@@ -81,9 +81,17 @@ test("removing a model row keeps focus inside the control", () => {
   assert.match(removeRow, /providersConfig\.removeModelRow\(index\)/);
   assert.match(removeRow, /await tick\(\)/);
   assert.match(removeRow, /getElementById\(next\)\?\.focus\(\)/);
-  assert.match(control, /onclick=\{\(\) => removeRow\(index\)\}/);
+  assert.match(control, /onclick=\{\(event\) => removeRow\(index, event\)\}/);
   // With no rows left, the Add model button takes the control's id.
   assert.match(control, /id=\{rows\.length === 0 \? id : undefined\}/);
+});
+
+test("removing a model row notifies the enclosing editor of unsaved changes", () => {
+  // A row removal is a programmatic edit. Notify the form before tick
+  // removes the clicked button, otherwise Escape can silently discard it.
+  assert.match(control, /onclick=\{\(event\) => removeRow\(index, event\)\}/);
+  const removeRow = (control.match(/async function removeRow\([^)]*\) \{[\s\S]*?\n  \}/) || [""])[0];
+  assert.match(removeRow, /removeModelRow\(index\);[\s\S]*?event\.currentTarget\.dispatchEvent\(new Event\("change", \{ bubbles: true \}\)\);\s*await tick\(\)/);
 });
 
 test("every model row links to the models error message", () => {
