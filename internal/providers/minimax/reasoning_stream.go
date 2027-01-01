@@ -3,6 +3,7 @@ package minimax
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"io"
 
 	"github.com/goccy/go-json"
@@ -26,10 +27,14 @@ var reasoningDetailsMarker = []byte(`"reasoning_details"`)
 // stream ends with a standard usage-only chunk that passes through byte for
 // byte. Streams of non-reasoning models are returned untouched.
 func normalizeChatStream(stream io.ReadCloser, model string) io.ReadCloser {
+	return normalizeChatStreamWithContext(context.Background(), stream, model)
+}
+
+func normalizeChatStreamWithContext(ctx context.Context, stream io.ReadCloser, model string) io.ReadCloser {
 	if stream == nil {
 		return nil
 	}
-	if !isReasoningModel(model) {
+	if !isReasoningModelWithContext(ctx, model) {
 		return stream
 	}
 	return &reasoningStream{src: bufio.NewReader(stream), closer: stream}

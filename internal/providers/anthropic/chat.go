@@ -77,7 +77,7 @@ func convertFromAnthropicResponse(resp *anthropicResponse) *core.ChatResponse {
 
 // ChatCompletion sends a chat completion request to Anthropic
 func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*core.ChatResponse, error) {
-	anthropicReq, err := convertToAnthropicRequest(req)
+	anthropicReq, err := convertToAnthropicRequestWithContext(ctx, req)
 	if err != nil {
 		return nil, err
 	}

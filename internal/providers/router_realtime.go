@@ -28,7 +28,7 @@ func (r *Router) RealtimeTarget(ctx context.Context, req *core.RealtimeRequest) 
 	if err := checkRealtimeIntent(p, req.Model, req.Intent); err != nil {
 		return nil, err
 	}
-	return rp.RealtimeTarget(ctx, &core.RealtimeRequest{
+	return rp.RealtimeTarget(routeContext(ctx, route), &core.RealtimeRequest{
 		Model:    selector.Model,
 		Provider: selector.Provider,
 		CallID:   req.CallID,
@@ -71,7 +71,7 @@ func (r *Router) realtimeCallTarget(
 	if err := checkRealtimeIntent(p, req.Model, req.Intent); err != nil {
 		return nil, err
 	}
-	return call(rp, ctx, &core.RealtimeRequest{
+	return call(rp, routeContext(ctx, route), &core.RealtimeRequest{
 		Model:    selector.Model,
 		Provider: selector.Provider,
 		Intent:   req.Intent,

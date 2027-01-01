@@ -174,6 +174,16 @@ func TestBuildConverseParts_Reasoning(t *testing.T) {
 			wantTemperature: new(float32(0.2)),
 		},
 		{
+			name:       "adaptive thinking works alongside forced tool call",
+			model:      adaptiveThinkingModel,
+			reasoning:  &core.Reasoning{Effort: "medium"},
+			toolChoice: "required",
+			wantFields: map[string]any{
+				"thinking":      map[string]any{"type": "adaptive"},
+				"output_config": map[string]any{"effort": "medium"},
+			},
+		},
+		{
 			name:            "top_p is dropped next to temperature",
 			model:           manualThinkingModel,
 			temperature:     new(0.2),
@@ -222,6 +232,10 @@ func TestBuildConverseParts_Reasoning(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.Equal(t, tt.wantFields, additionalFields(t, parts))
+			if tt.toolChoice == "required" {
+				require.NotNil(t, parts.toolCfg)
+				assert.IsType(t, &brtypes.ToolChoiceMemberAny{}, parts.toolCfg.ToolChoice)
+			}
 			infCfg := parts.infCfg
 			if infCfg == nil {
 				infCfg = &brtypes.InferenceConfiguration{}

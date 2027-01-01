@@ -15,11 +15,12 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/llmclient"
+	"github.com/enterpilot/gomodel/internal/providers"
 )
 
 // ChatCompletion translates an OpenAI-compatible chat request to Cohere v2.
 func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*core.ChatResponse, error) {
-	upstreamReq, err := toCohereChatRequest(req, false)
+	upstreamReq, err := toCohereChatRequestWithContext(ctx, req, false)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +43,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 
 // StreamChatCompletion translates Cohere's event stream to OpenAI chat chunks.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatRequest) (io.ReadCloser, error) {
-	upstreamReq, err := toCohereChatRequest(req, true)
+	upstreamReq, err := toCohereChatRequestWithContext(ctx, req, true)
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +62,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatReque
 }
 
 func toCohereChatRequest(req *core.ChatRequest, stream bool) (*chatRequest, error) {
+	return toCohereChatRequestWithContext(context.Background(), req, stream)
+}
+
+func toCohereChatRequestWithContext(ctx context.Context, req *core.ChatRequest, stream bool) (*chatRequest, error) {
 	if req == nil {
 		return nil, core.NewInvalidRequestError("chat request is required", nil)
 	}
@@ -92,7 +97,8 @@ func toCohereChatRequest(req *core.ChatRequest, stream bool) (*chatRequest, erro
 	}
 	// Cohere's own control wins over the common effort. A null one is none.
 	if core.IsJSONNull(bytes.TrimSpace(out.Thinking)) {
-		out.Thinking = thinkingForEffort(req.Model, requestedEffort(req), out.MaxTokens)
+		traits := core.ResolveModelTraits(ctx, "cohere", req.Model)
+		out.Thinking = thinkingForEffortWithContext(ctx, req.Model, providers.EffectiveChatEffort(ctx, req, traits), out.MaxTokens)
 	}
 	return out, nil
 }

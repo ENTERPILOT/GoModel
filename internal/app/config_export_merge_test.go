@@ -55,12 +55,12 @@ func TestExportUsersCarriesRequestPolicy(t *testing.T) {
 	declared := []config.UserConfig{{Path: "/acme", MaxOutputTokens: 8192}}
 	stored := []users.User{
 		{UserPath: "/acme", MaxOutputTokens: 100},
-		{UserPath: "/acme/eng", AllowedModels: []string{"anthropic/"}, DefaultModel: "team-model", MaxReasoningEffort: "medium", MaxOutputTokens: 4096, APIAccess: []string{"openai"}},
+		{UserPath: "/acme/eng", AllowedModels: []string{"anthropic/"}, DefaultModel: "team-model", MaxReasoningEffort: "medium", CapDefaultReasoningEffort: true, MaxOutputTokens: 4096, APIAccess: []string{"openai"}},
 	}
 
 	assert.Equal(t, []config.UserConfig{
 		{Path: "/acme", MaxOutputTokens: 8192},
-		{Path: "/acme/eng", AllowedModels: []string{"anthropic/"}, DefaultModel: "team-model", MaxReasoningEffort: "medium", MaxOutputTokens: 4096, APIAccess: []string{"openai"}},
+		{Path: "/acme/eng", AllowedModels: []string{"anthropic/"}, DefaultModel: "team-model", MaxReasoningEffort: "medium", CapDefaultReasoningEffort: true, MaxOutputTokens: 4096, APIAccess: []string{"openai"}},
 	}, exportUsers(declared, stored))
 }
 

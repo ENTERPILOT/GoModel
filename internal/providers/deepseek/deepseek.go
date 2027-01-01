@@ -4,7 +4,6 @@ package deepseek
 import (
 	"context"
 	"net/http"
-	"strings"
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/providers"
@@ -43,10 +42,10 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 
 func compatibleConfig(baseURL string) openai.CompatibleProviderConfig {
 	return openai.CompatibleProviderConfig{
-		ProviderName:     "deepseek",
-		BaseURL:          baseURL,
-		SetHeaders:       setHeaders,
-		AdaptChatRequest: adaptChatRequest(LoadJSONSchemaMode()),
+		ProviderName:            "deepseek",
+		BaseURL:                 baseURL,
+		SetHeaders:              setHeaders,
+		AdaptChatRequestContext: adaptChatRequestWithContext(LoadJSONSchemaMode()),
 	}
 }
 
@@ -57,42 +56,32 @@ func setHeaders(req *http.Request, apiKey string) {
 	})
 }
 
-// adaptChatRequest returns the hook applying DeepSeek's OpenAI-compatible chat
-// extensions.
 func adaptChatRequest(jsonSchemaMode JSONSchemaMode) func(*core.ChatRequest) (*core.ChatRequest, error) {
+	withCtx := adaptChatRequestWithContext(jsonSchemaMode)
 	return func(req *core.ChatRequest) (*core.ChatRequest, error) {
-		if req == nil {
-			return req, nil
-		}
-
-		adapted := req
-		var err error
-		if req.Reasoning != nil && strings.TrimSpace(req.Reasoning.Effort) != "" {
-			adapted, err = providers.AdaptReasoningEffortRequest(req, normalizeReasoningEffort(req.Reasoning.Effort))
-			if err != nil {
-				return nil, err
-			}
-		}
-
-		return AdaptCompatibility(adapted, "deepseek", jsonSchemaMode)
+		return withCtx(context.Background(), req)
 	}
 }
 
-// normalizeReasoningEffort maps GoModel's OpenAI-style effort levels to the
-// two reasoning levels DeepSeek V4 accepts ("high" and "max"). "minimal",
-// "low" and "medium" are mapped up to "high" because DeepSeek does not support
-// lower levels. "none" is sent as is: it disables reasoning, which an omitted
-// field leaves on. See docs/providers/deepseek.mdx for the user-facing table.
-func normalizeReasoningEffort(effort string) string {
-	normalized := strings.ToLower(strings.TrimSpace(effort))
-	switch normalized {
-	case "minimal", "low", "medium":
-		return "high"
-	case "xhigh", "max":
-		return "max"
-	default:
-		return normalized
+// adaptChatRequestWithContext applies DeepSeek's reasoning-effort mapping
+// (driven by ModelRuntimeTraits across both nested and flat spellings) and
+// capability-gated compatibility adaptations.
+func adaptChatRequestWithContext(jsonSchemaMode JSONSchemaMode) func(context.Context, *core.ChatRequest) (*core.ChatRequest, error) {
+	return func(ctx context.Context, req *core.ChatRequest) (*core.ChatRequest, error) {
+		if req == nil {
+			return req, nil
+		}
+		adapted, _, err := providers.AdaptChatEffortFromTraits(ctx, req, "deepseek")
+		if err != nil {
+			return nil, err
+		}
+		return AdaptCompatibilityWithContext(ctx, adapted, "deepseek", jsonSchemaMode)
 	}
+}
+
+func normalizeReasoningEffort(effort string) string {
+	mapped, _ := core.CompileModelRuntimeTraits("deepseek", "deepseek-v4", nil).ClampEffort(effort)
+	return mapped
 }
 
 // Embeddings returns an error because DeepSeek does not expose an embeddings endpoint.

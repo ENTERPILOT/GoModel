@@ -70,3 +70,54 @@ func TestThinkingFor(t *testing.T) {
 		})
 	}
 }
+
+func TestThinkingForWithContext_CapDefaultAndMetadataBehavior(t *testing.T) {
+	t.Run("omitted effort runs upstream default when CapDefaultReasoningEffort is false", func(t *testing.T) {
+		ctx := core.WithRequestCeilings(t.Context(), core.RequestCeilings{
+			ReasoningEffort:           "none",
+			CapDefaultReasoningEffort: false,
+		})
+		_, ok := ThinkingForWithContext(ctx, "claude-opus-5", &core.ChatRequest{Model: "claude-opus-5"})
+		assert.False(t, ok)
+	})
+
+	t.Run("CapDefaultReasoningEffort disables default-on thinking under none ceiling", func(t *testing.T) {
+		ctx := core.WithRequestCeilings(t.Context(), core.RequestCeilings{
+			ReasoningEffort:           "none",
+			CapDefaultReasoningEffort: true,
+		})
+		got, ok := ThinkingForWithContext(ctx, "claude-opus-5", &core.ChatRequest{Model: "claude-opus-5"})
+		assert.True(t, ok)
+		assert.Equal(t, Thinking{Type: "disabled"}, got)
+	})
+
+	t.Run("CapDefaultReasoningEffort clamps always-on thinking to lowest positive effort", func(t *testing.T) {
+		ctx := core.WithRequestCeilings(t.Context(), core.RequestCeilings{
+			ReasoningEffort:           "none",
+			CapDefaultReasoningEffort: true,
+		})
+		got, ok := ThinkingForWithContext(ctx, "claude-opus-5-5", &core.ChatRequest{Model: "claude-opus-5-5"})
+		assert.True(t, ok)
+		assert.Equal(t, Thinking{Type: "adaptive", Effort: "low"}, got)
+	})
+
+	t.Run("metadata behavior drives unknown future model without hardcoded prefix", func(t *testing.T) {
+		meta := &core.ModelMetadata{
+			Family: "claude",
+			Behavior: &core.ModelBehavior{
+				ThinkingMode:     "always_on",
+				ThinkingStyle:    "adaptive",
+				ReasoningEfforts: []string{"medium", "high"},
+				Sampling:         "none",
+			},
+		}
+		ctx := core.WithModelMetadata(t.Context(), "anthropic", "custom-claude-next", meta)
+		got, ok := ThinkingForWithContext(ctx, "custom-claude-next", &core.ChatRequest{
+			Model:     "custom-claude-next",
+			Reasoning: &core.Reasoning{Effort: "none"},
+		})
+		assert.True(t, ok)
+		assert.Equal(t, Thinking{Type: "adaptive", Effort: "medium"}, got)
+		assert.True(t, RejectsSamplingParametersWithContext(ctx, "custom-claude-next"))
+	})
+}

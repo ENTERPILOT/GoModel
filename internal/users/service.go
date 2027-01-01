@@ -250,15 +250,16 @@ func (s *Service) Upsert(ctx context.Context, user User) (User, error) {
 	defer s.writeMu.Unlock()
 	now := time.Now().UTC()
 	row := User{
-		UserPath:           userPath,
-		AllowedModels:      allowed,
-		DefaultModel:       user.DefaultModel,
-		MaxReasoningEffort: user.MaxReasoningEffort,
-		MaxOutputTokens:    user.MaxOutputTokens,
-		APIAccess:          apiAccess,
-		Description:        strings.TrimSpace(user.Description),
-		CreatedAt:          now,
-		UpdatedAt:          now,
+		UserPath:                  userPath,
+		AllowedModels:             allowed,
+		DefaultModel:              user.DefaultModel,
+		MaxReasoningEffort:        user.MaxReasoningEffort,
+		CapDefaultReasoningEffort: user.CapDefaultReasoningEffort,
+		MaxOutputTokens:           user.MaxOutputTokens,
+		APIAccess:                 apiAccess,
+		Description:               strings.TrimSpace(user.Description),
+		CreatedAt:                 now,
+		UpdatedAt:                 now,
 	}
 	if existing, ok := s.snapshot().byPath[userPath]; ok && !existing.CreatedAt.IsZero() {
 		row.CreatedAt = existing.CreatedAt

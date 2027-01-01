@@ -23,7 +23,7 @@ flowchart LR
    仅对定价字段而言是最高优先级；未设置的价格类型会继续沿用下层的值。
    请参阅 [成本追踪](/zh/features/cost-tracking)。
 2. **`config.yaml` 元数据**：`providers.<name>.models` 条目可以附带
-   `metadata`（`pricing`、`context_window`、`modes`、`capabilities` 等）。声明的字段会逐字段覆盖下层的所有来源；
+   `metadata`（`pricing`、`context_window`、`modes`、`capabilities`、`owned_by`、`endpoints`、`behavior` 等）。声明的字段会逐字段覆盖下层的所有来源；
    省略的字段则沿用下层的值。这是本地模型的兜底方案：声明 `modes: [embedding]` 还会同时推导出模型的类别。
 3. **提供商发现**：大多数提供商会在自己的模型列表中描述其模型，对于提供商自身的部署，
    提供商所报告的信息会逐字段覆盖目录中的值：Anthropic 的显示名称、Token 限制和能力标志；
@@ -63,6 +63,7 @@ flowchart LR
 - **模式和类别**仅用于控制台中的分组，路由从不会因此被阻止，因此 `/v1/embeddings` 可以访问提供商提供的任何模型。
 - **上下文窗口和能力**会在 `GET /v1/models`（以及针对单个模型的
   `GET /v1/models/{model}`）中公布，供动态选择模型的客户端使用。
+- **运行时行为、端点和归属方**（`behavior`、`endpoints`、`owned_by`）控制请求适配与端点路由——包括思考模式与风格、支持的推理强度、采样与停止序列规则、`max_completion_tokens` 映射，以及 `/v1/responses` 或 `/v1/messages` 的选择——并可在 `config.yaml` 中按模型覆盖。
 
 ## 离线行为
 

@@ -20,10 +20,11 @@ type RequestPolicy struct {
 	// MaxReasoningEffort and MaxOutputTokens are the lowest ceilings on the
 	// way to the root: a child can tighten its group's ceiling, never loosen
 	// it.
-	MaxReasoningEffort     string `json:"max_reasoning_effort,omitempty"`
-	MaxReasoningEffortFrom string `json:"max_reasoning_effort_from,omitempty"`
-	MaxOutputTokens        int    `json:"max_output_tokens,omitempty"`
-	MaxOutputTokensFrom    string `json:"max_output_tokens_from,omitempty"`
+	MaxReasoningEffort        string `json:"max_reasoning_effort,omitempty"`
+	MaxReasoningEffortFrom    string `json:"max_reasoning_effort_from,omitempty"`
+	CapDefaultReasoningEffort bool   `json:"cap_default_reasoning_effort,omitempty"`
+	MaxOutputTokens           int    `json:"max_output_tokens,omitempty"`
+	MaxOutputTokensFrom       string `json:"max_output_tokens_from,omitempty"`
 }
 
 // IsZero reports whether no path sets any request policy.
@@ -33,7 +34,11 @@ func (p RequestPolicy) IsZero() bool {
 
 // Ceilings returns the policy's ceilings in the form request overrides carry.
 func (p RequestPolicy) Ceilings() requestparams.Ceilings {
-	return requestparams.Ceilings{ReasoningEffort: p.MaxReasoningEffort, OutputTokens: p.MaxOutputTokens}
+	return requestparams.Ceilings{
+		ReasoningEffort:           p.MaxReasoningEffort,
+		CapDefaultReasoningEffort: p.CapDefaultReasoningEffort,
+		OutputTokens:              p.MaxOutputTokens,
+	}
 }
 
 // RequestPolicy returns the request policy in force on userPath. The root
@@ -56,11 +61,16 @@ func (s *Service) RequestPolicy(userPath string) RequestPolicy {
 		if policy.DefaultModel == "" && user.DefaultModel != "" {
 			policy.DefaultModel, policy.DefaultModelFrom = user.DefaultModel, ancestor
 		}
-		own := requestparams.Ceilings{ReasoningEffort: user.MaxReasoningEffort, OutputTokens: user.MaxOutputTokens}
+		own := requestparams.Ceilings{
+			ReasoningEffort:           user.MaxReasoningEffort,
+			CapDefaultReasoningEffort: user.CapDefaultReasoningEffort,
+			OutputTokens:              user.MaxOutputTokens,
+		}
 		tightest := policy.Ceilings().Tighten(own)
 		if tightest.ReasoningEffort != policy.MaxReasoningEffort {
 			policy.MaxReasoningEffort, policy.MaxReasoningEffortFrom = tightest.ReasoningEffort, ancestor
 		}
+		policy.CapDefaultReasoningEffort = tightest.CapDefaultReasoningEffort
 		if tightest.OutputTokens != policy.MaxOutputTokens {
 			policy.MaxOutputTokens, policy.MaxOutputTokensFrom = tightest.OutputTokens, ancestor
 		}
@@ -105,7 +115,7 @@ func failSafeEffortCeiling(userPath, effort string) string {
 
 // hasRequestPolicy reports whether the row sets any request policy.
 func (u User) hasRequestPolicy() bool {
-	return u.DefaultModel != "" || u.MaxReasoningEffort != "" || u.MaxOutputTokens > 0
+	return u.DefaultModel != "" || u.MaxReasoningEffort != "" || u.CapDefaultReasoningEffort || u.MaxOutputTokens > 0
 }
 
 // normalizeRequestPolicy validates the request policy of one row in place.

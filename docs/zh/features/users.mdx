@@ -149,12 +149,13 @@ users:
 
 ## 请求策略
 
-节点还可以塑造其下的请求。三个字段默认都未设置，因此在设置之前不会有任何变化：
+节点还可以塑造其下的请求。所有策略字段默认均未设置（或为 `false`），因此在设置之前不会有任何变化：
 
 | 字段                   | 作用                                   | 继承方式             |
 | ---------------------- | -------------------------------------- | -------------------- |
 | `default_model`        | 为既未指定 `model` 也未指定 `provider` 的请求提供模型 | 最近的路径生效       |
 | `max_reasoning_effort` | 把更高的推理强度降到此级别             | 最低的上限生效       |
+| `cap_default_reasoning_effort` | 为 `true` 时，即使请求省略推理设置，也会把默认开启或始终开启推理的模型的隐式默认推理强度限制在 `max_reasoning_effort` 以内 | 任意祖先设为 `true` 即启用 |
 | `max_output_tokens`    | 把更高的输出 token 上限降到此数值，并为未设上限的请求设置此上限 | 最低的上限生效       |
 
 ```yaml
@@ -250,6 +251,6 @@ USERS='[{"path":"/acme/eng","allowed_models":["anthropic/*"],"default_model":"te
 | `DELETE` | `/admin/users?user_path=/acme/eng`      | 移除某个节点的策略                  |
 | `PUT`    | `/admin/auth-keys/{id}/allowed-models`  | 替换某个 API 密钥的允许列表           |
 
-`PUT /admin/users` 接受 `user_path`、`allowed_models`、`default_model`、`max_reasoning_effort`、`max_output_tokens`、`api_access` 和 `description`。该调用会替换允许列表和描述，而请求体省略或设为 `null` 的请求策略字段（`default_model`、`max_reasoning_effort`、`max_output_tokens`）或 `api_access` 列表保持原值，因此不发送这些字段的客户端无法解除上限或限制；发送 `""`、`0` 或 `[]` 可清空某个字段。`GET /admin/users` 返回每个节点自身的字段、一个 `request_policy` 对象（其中包含生效的值和每个值来自的路径：`default_model_from`、`max_reasoning_effort_from`、`max_output_tokens_from`），以及 `api_access_limits`，即生效的 API 访问列表及各自所在的路径。限定在某个子树的凭据不能修改其自身作用域根节点的策略，只能修改其下的路径。
+`PUT /admin/users` 接受 `user_path`、`allowed_models`、`default_model`、`max_reasoning_effort`、`cap_default_reasoning_effort`、`max_output_tokens`、`api_access` 和 `description`。该调用会替换允许列表和描述，而请求体省略或设为 `null` 的请求策略字段（`default_model`、`max_reasoning_effort`、`cap_default_reasoning_effort`、`max_output_tokens`）或 `api_access` 列表保持原值，因此不发送这些字段的客户端无法解除上限或限制；发送 `""`、`false`、`0` 或 `[]` 可清空某个字段。`GET /admin/users` 返回每个节点自身的字段、一个 `request_policy` 对象（其中包含生效的值和每个值来自的路径：`default_model_from`、`max_reasoning_effort_from`、`max_output_tokens_from`），以及 `api_access_limits`，即生效的 API 访问列表及各自所在的路径。限定在某个子树的凭据不能修改其自身作用域根节点的策略，只能修改其下的路径。
 
 `POST /admin/auth-keys` 在创建时接受 `allowed_models`。请求和响应格式请参阅 [Admin 端点](/zh/advanced/admin-endpoints)。

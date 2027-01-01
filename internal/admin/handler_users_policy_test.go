@@ -91,27 +91,31 @@ func TestUpsertUserKeepsTheRequestPolicyItLeavesOut(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		return decodeUsers(t, rec)["/team"]
 	}
-	put(`{"user_path":"/team","allowed_models":["openai/*"],"description":"first","default_model":"team-model","max_reasoning_effort":"medium","max_output_tokens":4096}`)
+	put(`{"user_path":"/team","allowed_models":["openai/*"],"description":"first","default_model":"team-model","max_reasoning_effort":"medium","cap_default_reasoning_effort":true,"max_output_tokens":4096}`)
 
 	node := put(`{"user_path":"/team","allowed_models":["anthropic/*"]}`)
 	assert.Equal(t, []string{"anthropic/"}, node.AllowedModels, "the allowlist is replaced")
 	assert.Empty(t, node.Description, "and so is the description")
 	assert.Equal(t, "team-model", node.DefaultModel)
 	assert.Equal(t, "medium", node.MaxReasoningEffort)
+	assert.True(t, node.CapDefaultReasoningEffort)
 	assert.Equal(t, 4096, node.MaxOutputTokens)
 
-	node = put(`{"user_path":"/team","allowed_models":["anthropic/*"],"default_model":null,"max_reasoning_effort":null,"max_output_tokens":null}`)
+	node = put(`{"user_path":"/team","allowed_models":["anthropic/*"],"default_model":null,"max_reasoning_effort":null,"cap_default_reasoning_effort":null,"max_output_tokens":null}`)
 	assert.Equal(t, "team-model", node.DefaultModel, "null is a field left out")
 	assert.Equal(t, "medium", node.MaxReasoningEffort)
+	assert.True(t, node.CapDefaultReasoningEffort)
 	assert.Equal(t, 4096, node.MaxOutputTokens)
 
 	node = put(`{"user_path":"/team","allowed_models":["anthropic/*"],"max_output_tokens":1024}`)
 	assert.Equal(t, 1024, node.MaxOutputTokens, "a field that is sent is set")
 	assert.Equal(t, "team-model", node.DefaultModel, "and the others are kept")
 	assert.Equal(t, "medium", node.MaxReasoningEffort)
+	assert.True(t, node.CapDefaultReasoningEffort)
 
-	node = put(`{"user_path":"/team","allowed_models":["anthropic/*"],"max_reasoning_effort":"","max_output_tokens":0}`)
+	node = put(`{"user_path":"/team","allowed_models":["anthropic/*"],"max_reasoning_effort":"","cap_default_reasoning_effort":false,"max_output_tokens":0}`)
 	assert.Empty(t, node.MaxReasoningEffort, "an empty string clears")
+	assert.False(t, node.CapDefaultReasoningEffort, "false clears cap_default_reasoning_effort")
 	assert.Zero(t, node.MaxOutputTokens, "and so does 0")
 	assert.Equal(t, "team-model", node.DefaultModel)
 

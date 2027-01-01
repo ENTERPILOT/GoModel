@@ -42,10 +42,10 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 
 func compatibleConfig(baseURL string) openai.CompatibleProviderConfig {
 	return openai.CompatibleProviderConfig{
-		ProviderName:          "zai",
-		BaseURL:               baseURL,
-		AdaptChatRequest:      adaptChatRequest,
-		NormalizeChatResponse: normalizeChatResponse,
+		ProviderName:            "zai",
+		BaseURL:                 baseURL,
+		AdaptChatRequestContext: adaptChatRequestWithContext,
+		NormalizeChatResponse:   normalizeChatResponse,
 	}
 }
 

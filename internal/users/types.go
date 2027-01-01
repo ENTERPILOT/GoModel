@@ -39,6 +39,10 @@ type User struct {
 	// models on its native /messages route are unaffected), and batches
 	// and /p/ passthrough are not capped.
 	MaxReasoningEffort string `json:"max_reasoning_effort,omitempty" bson:"max_reasoning_effort,omitempty"`
+	// CapDefaultReasoningEffort enforces MaxReasoningEffort even when a request
+	// omits reasoning on models that think by default. False (the default) lets
+	// models run on their upstream default effort when omitted.
+	CapDefaultReasoningEffort bool `json:"cap_default_reasoning_effort,omitempty" bson:"cap_default_reasoning_effort,omitempty"`
 	// MaxOutputTokens is the highest output token limit requests under this
 	// path may send upstream, and the limit of a request that sends none;
 	// zero sets no ceiling. The lowest ceiling between the path and the root

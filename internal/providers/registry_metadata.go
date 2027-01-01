@@ -20,7 +20,7 @@ func (r *ModelRegistry) SetModelList(list *modeldata.ModelList, raw json.RawMess
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.modelList = list
-	r.modelListRaw = raw
+	r.setModelListRawLocked(raw)
 	r.modelListETag = ""
 	r.modelListETagURL = ""
 }
@@ -69,7 +69,7 @@ func (r *ModelRegistry) setModelListAndEnrich(list *modeldata.ModelList, raw jso
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.modelList = list
-	r.modelListRaw = raw
+	r.setModelListRawLocked(raw)
 	r.setModelListValidatorLocked(etag, url)
 	return r.enrichModelsLocked()
 }
@@ -129,6 +129,12 @@ func (r *ModelRegistry) ResolveMetadata(providerType, modelID string) *core.Mode
 
 // GetModelMetadata returns the metadata for a model, or nil if not found or not enriched.
 func (r *ModelRegistry) GetModelMetadata(modelID string) *core.ModelMetadata {
+	if snap := r.readSnap.Load(); snap != nil {
+		if info, ok := snap.models[modelID]; ok {
+			return info.Model.Metadata
+		}
+		return nil
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if info, ok := r.models[modelID]; ok {
@@ -167,6 +173,21 @@ func (r *ModelRegistry) getProviderModelMetadata(providerSelector, model string)
 	}
 
 	modelProviderName, modelID := splitModelSelector(model)
+	if snap := r.readSnap.Load(); snap != nil {
+		if modelProviderName != "" {
+			if meta := metadataFromProviderModel(snap.modelsByProvider[modelProviderName], modelID, model); meta != nil {
+				return meta
+			}
+			if _, configured := snap.configuredNames[modelProviderName]; configured {
+				return nil
+			}
+		}
+		if providerSelector == "" {
+			return nil
+		}
+		return metadataFromProviderModel(snap.modelsByProvider[providerSelector], model, providerSelector+"/"+model)
+	}
+
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -189,17 +210,17 @@ func (r *ModelRegistry) getProviderModelMetadata(providerSelector, model string)
 	return metadataFromProviderModel(r.modelsByProvider[providerSelector], model, providerSelector+"/"+model)
 }
 
-func metadataFromProviderModel(providerModels map[string]*ModelInfo, model string, alternates ...string) *core.ModelMetadata {
+func metadataFromProviderModel(providerModels map[string]*ModelInfo, model, alternate string) *core.ModelMetadata {
 	if len(providerModels) == 0 {
 		return nil
 	}
-	candidates := append([]string{model}, alternates...)
-	for _, candidate := range candidates {
-		info := providerModels[strings.TrimSpace(candidate)]
-		if info == nil || info.Model.Metadata == nil {
-			continue
-		}
+	if info := providerModels[strings.TrimSpace(model)]; info != nil && info.Model.Metadata != nil {
 		return info.Model.Metadata
+	}
+	if alternate != "" {
+		if info := providerModels[strings.TrimSpace(alternate)]; info != nil && info.Model.Metadata != nil {
+			return info.Model.Metadata
+		}
 	}
 	return nil
 }
@@ -320,9 +341,20 @@ func metadataOverrideEmpty(m *core.ModelMetadata) bool {
 	if !pricingOverrideEmpty(m.Pricing) {
 		return false
 	}
+	if !behaviorOverrideEmpty(m.Behavior) {
+		return false
+	}
 	tmp := *m
 	tmp.Pricing = nil
+	tmp.Behavior = nil
 	return structFieldsEmpty(reflect.ValueOf(tmp))
+}
+
+func behaviorOverrideEmpty(b *core.ModelBehavior) bool {
+	if b == nil {
+		return true
+	}
+	return structFieldsEmpty(reflect.ValueOf(*b))
 }
 
 // pricingOverrideEmpty reports whether a pricing override has no effective

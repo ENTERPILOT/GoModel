@@ -27,36 +27,42 @@ import (
 // ceiling, and one whose level the gateway's scale cannot place.
 func ChatWithinEffortCeiling(ctx context.Context, req *core.ChatRequest, sent func(*core.ChatRequest) string) *core.ChatRequest {
 	ceiling := requestparams.EffortRank(core.RequestCeilingsFromContext(ctx).ReasoningEffort)
-	if req == nil || ceiling < 0 || requestparams.EffortRank(sent(req)) <= ceiling {
+	if req == nil || ceiling < 0 {
+		return req
+	}
+	if requested := SentEffort(req); requested != "" && requestparams.EffortRank(requested) < 0 {
+		return req
+	}
+	current := sent(req)
+	rank := sentEffortRank(current)
+	if rank < 0 || rank <= ceiling {
 		return req
 	}
 	levels := requestparams.ReasoningEffortLevels()
-	for rank := ceiling; rank >= 0; rank-- {
-		lowered := chatWithEffort(req, levels[rank])
-		if within := requestparams.EffortRank(sent(lowered)); within >= 0 && within <= ceiling {
+	for r := ceiling; r >= 0; r-- {
+		lowered := chatWithEffort(req, levels[r])
+		if within := sentEffortRank(sent(lowered)); within >= 0 && within <= ceiling {
 			return lowered
 		}
 	}
 	return req
 }
 
+func sentEffortRank(effort string) int {
+	if strings.EqualFold(strings.TrimSpace(effort), "default") {
+		// Binary on/off models (e.g. Groq's Qwen3 < 3.8) emit "default" for
+		// enabled thinking (~medium effort): ceilings below medium probe down
+		// to "none", while medium+ ceilings keep thinking enabled.
+		return requestparams.EffortRank("medium")
+	}
+	return requestparams.EffortRank(effort)
+}
+
 // SentEffort returns the reasoning effort a chat request carries: the nested
 // reasoning.effort, which adapters read first, or the flat reasoning_effort
 // member. It is "" when the request carries none, or one that is no string.
 func SentEffort(req *core.ChatRequest) string {
-	if req == nil {
-		return ""
-	}
-	if req.Reasoning != nil {
-		if effort := strings.TrimSpace(req.Reasoning.Effort); effort != "" {
-			return effort
-		}
-	}
-	var flat string
-	if raw := req.ExtraFields.Lookup(flatReasoningEffortField); raw == nil || json.Unmarshal(raw, &flat) != nil {
-		return ""
-	}
-	return strings.TrimSpace(flat)
+	return RequestedChatEffort(req)
 }
 
 const flatReasoningEffortField = "reasoning_effort"

@@ -132,6 +132,7 @@ func buildSlashBenchRegistry(providersN, vendorsN, totalModels int) *ModelRegist
 		}
 	}
 	registry.publishFilteredInventoryLocked()
+	registry.invalidateSortedCaches()
 	return registry
 }
 

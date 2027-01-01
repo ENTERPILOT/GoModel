@@ -33,11 +33,17 @@ func MergeMetadata(base, override *core.ModelMetadata) *core.ModelMetadata {
 	if override.Description != "" {
 		merged.Description = override.Description
 	}
+	if override.OwnedBy != "" {
+		merged.OwnedBy = override.OwnedBy
+	}
 	if override.Family != "" {
 		merged.Family = override.Family
 	}
 	if len(override.Modes) > 0 {
 		merged.Modes = append([]string(nil), override.Modes...)
+	}
+	if len(override.Endpoints) > 0 {
+		merged.Endpoints = append([]string(nil), override.Endpoints...)
 	}
 	if len(override.Categories) > 0 {
 		merged.Categories = append([]core.ModelCategory(nil), override.Categories...)
@@ -59,6 +65,9 @@ func MergeMetadata(base, override *core.ModelMetadata) *core.ModelMetadata {
 		maps.Copy(out, merged.Capabilities)
 		maps.Copy(out, override.Capabilities)
 		merged.Capabilities = out
+	}
+	if override.Behavior != nil {
+		merged.Behavior = core.MergeBehavior(merged.Behavior, override.Behavior)
 	}
 	if len(override.Rankings) > 0 {
 		out := make(map[string]core.ModelRanking, len(merged.Rankings)+len(override.Rankings))

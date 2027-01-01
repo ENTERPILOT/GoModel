@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/base64"
 	"io"
 	"strings"
 )
@@ -119,4 +120,42 @@ type FileContentResponse struct {
 	Filename    string
 	ContentType string
 	Data        []byte
+}
+
+// DecodeInlineTextDataURL decodes a base64 data URL with a text/* media type
+// and UTF-8 (or omitted) charset.
+func DecodeInlineTextDataURL(fileData string) (string, bool) {
+	trimmed := strings.TrimSpace(fileData)
+	if len(trimmed) < len("data:") || !strings.EqualFold(trimmed[:len("data:")], "data:") {
+		return "", false
+	}
+	header, data, ok := strings.Cut(trimmed[len("data:"):], ",")
+	if !ok {
+		return "", false
+	}
+	lowerHeader := strings.ToLower(header)
+	if !strings.HasPrefix(lowerHeader, "text/") || !strings.HasSuffix(lowerHeader, ";base64") {
+		return "", false
+	}
+	for param := range strings.SplitSeq(lowerHeader, ";") {
+		if cs, found := strings.CutPrefix(strings.TrimSpace(param), "charset="); found {
+			if strings.HasPrefix(cs, `"`) || strings.HasSuffix(cs, `"`) {
+				if len(cs) < 2 || cs[0] != '"' || cs[len(cs)-1] != '"' {
+					return "", false
+				}
+				cs = cs[1 : len(cs)-1]
+			}
+			if cs == "" || (cs != "utf-8" && cs != "utf8" && cs != "us-ascii") {
+				return "", false
+			}
+		}
+	}
+	decoded, err := base64.StdEncoding.DecodeString(data)
+	if err != nil {
+		decoded, err = base64.RawStdEncoding.DecodeString(data)
+		if err != nil {
+			return "", false
+		}
+	}
+	return string(decoded), true
 }

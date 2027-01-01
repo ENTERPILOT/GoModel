@@ -34,7 +34,7 @@ func (r *Router) plannedChatRequest(ctx context.Context, req *core.ChatRequest, 
 	if r.cachePlanner == nil {
 		return forward
 	}
-	return r.cachePlanner.planChat(forward, route.providerType, route.selector)
+	return r.cachePlanner.planChatWithInfo(forward, route.providerType, route.selector, route.info)
 }
 
 func (r *Router) plannedResponsesRequest(req *core.ResponsesRequest, route resolvedRoute) *core.ResponsesRequest {
@@ -42,7 +42,7 @@ func (r *Router) plannedResponsesRequest(req *core.ResponsesRequest, route resol
 	if r.cachePlanner == nil {
 		return forward
 	}
-	return r.cachePlanner.planResponses(forward, route.providerType, route.selector)
+	return r.cachePlanner.planResponsesWithInfo(forward, route.providerType, route.selector, route.info)
 }
 
 func forwardEmbeddingRequest(req *core.EmbeddingRequest, selector core.ModelSelector) *core.EmbeddingRequest {

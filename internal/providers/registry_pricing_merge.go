@@ -60,6 +60,8 @@ func mergeConfigPricing(base, override *core.ModelPricing) *core.ModelPricing {
 	applyPricingOverride(&merged.BatchOutputPerMtok, override.BatchOutputPerMtok)
 	applyPricingOverride(&merged.AudioInputPerMtok, override.AudioInputPerMtok)
 	applyPricingOverride(&merged.AudioOutputPerMtok, override.AudioOutputPerMtok)
+	applyPricingOverride(&merged.InputImagePerMtok, override.InputImagePerMtok)
+	applyPricingOverride(&merged.CachedInputImagePerMtok, override.CachedInputImagePerMtok)
 	applyPricingOverride(&merged.OutputImagePerMtok, override.OutputImagePerMtok)
 	applyPricingOverride(&merged.PerImage, override.PerImage)
 	applyPricingOverride(&merged.InputPerImage, override.InputPerImage)

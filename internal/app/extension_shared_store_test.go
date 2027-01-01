@@ -37,9 +37,9 @@ func (*storeAwareComponent) ValidateConfig(map[string]any, []map[string]any) err
 func (*storeAwareComponent) Route(context.Context, ext.RouteContext) (ext.RoutePlan, bool) {
 	return ext.RoutePlan{}, false
 }
-func (*storeAwareComponent) OnAttemptStart(ext.RouteTarget)          {}
+func (*storeAwareComponent) OnAttemptStart(ext.RouteTarget)           {}
 func (*storeAwareComponent) OnAttemptHeader(ext.AttemptHeaderOutcome) {}
-func (*storeAwareComponent) OnStreamClose(ext.StreamCloseOutcome)    {}
+func (*storeAwareComponent) OnStreamClose(ext.StreamCloseOutcome)     {}
 func (*storeAwareComponent) SendAlert(context.Context, ext.AlertEvent) error {
 	return nil
 }

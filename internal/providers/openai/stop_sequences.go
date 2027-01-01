@@ -3,6 +3,7 @@ package openai
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"io"
 	"maps"
 	"slices"
@@ -24,7 +25,11 @@ import (
 // takeStopSequences removes stop from a request to a model that rejects it and
 // returns the sequences to emulate. Other requests are returned unchanged.
 func takeStopSequences(req *core.ChatRequest) (*core.ChatRequest, []string, error) {
-	if req == nil || !isReasoningChatModel(req.Model) {
+	return takeStopSequencesWithContext(context.Background(), req)
+}
+
+func takeStopSequencesWithContext(ctx context.Context, req *core.ChatRequest) (*core.ChatRequest, []string, error) {
+	if req == nil || core.ResolveModelTraits(ctx, "openai", req.Model).StopSequences != core.StopSequencesEmulated {
 		return req, nil, nil
 	}
 	raw := bytes.TrimSpace(req.ExtraFields.Lookup("stop"))

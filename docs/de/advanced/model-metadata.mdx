@@ -23,7 +23,8 @@ flowchart LR
    Sie bilden die oberste Ebene, allerdings nur für Preisfelder; nicht gesetzte Preistypen werden
    weiterhin geerbt. Siehe [Kostenerfassung](/de/features/cost-tracking).
 2. **Metadaten in `config.yaml`** – Einträge unter `providers.<name>.models` können `metadata`
-   anhängen (`pricing`, `context_window`, `modes`, `capabilities`, …). Deklarierte Felder haben
+   anhängen (`pricing`, `context_window`, `modes`, `capabilities`, `owned_by`,
+   `endpoints`, `behavior`, …). Deklarierte Felder haben
    Feld für Feld Vorrang vor allen darunterliegenden Ebenen; weggelassene Felder werden geerbt. Dies
    ist der Ausweg für lokale Modelle: Die Deklaration `modes: [embedding]` leitet zugleich die
    Kategorie des Modells ab.
@@ -81,6 +82,11 @@ Dieselben Daten liefert
   bereitstellt.
 - **Kontextfenster und Fähigkeiten** werden über `GET /v1/models` (und für ein einzelnes Modell
   über `GET /v1/models/{model}`) für Clients ausgewiesen, die Modelle dynamisch auswählen.
+- **Laufzeitverhalten, Endpunkte und Eigentümer** (`behavior`, `endpoints`,
+  `owned_by`) steuern Request-Anpassung und Endpunkt-Routing – Thinking-Modus
+  und -Stil, akzeptierte Reasoning-Efforts, Sampling- und Stop-Sequenz-Regeln,
+  `max_completion_tokens`-Mapping sowie die Auswahl von `/v1/responses` oder
+  `/v1/messages` – und lassen sich pro Modell in `config.yaml` überschreiben.
 
 ## Verhalten ohne Netzwerkzugriff
 

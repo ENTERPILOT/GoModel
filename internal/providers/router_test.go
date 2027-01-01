@@ -66,6 +66,7 @@ func newTestRegistryWithModels(entries ...registryModelEntry) *ModelRegistry {
 		registry.discoveredByProvider[entry.providerName][entry.modelID] = info
 	}
 	registry.publishFilteredInventoryLocked()
+	registry.invalidateSortedCaches()
 	return registry
 }
 

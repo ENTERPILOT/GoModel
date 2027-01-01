@@ -57,7 +57,7 @@ func clampTemperature(req *core.ChatRequest) *core.ChatRequest {
 // reasoning then arrives natively in the reasoning_content member and is
 // relayed untouched.
 func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*core.ChatResponse, error) {
-	return p.ChatCompatible.ChatCompletion(ctx, adaptChatRequest(clampTemperature(req)))
+	return p.ChatCompatible.ChatCompletion(ctx, adaptChatRequestWithContext(ctx, clampTemperature(req)))
 }
 
 // StreamChatCompletion returns a raw response body for streaming (caller
@@ -65,7 +65,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 // member is stripped from deltas that also carry reasoning_content; every
 // other stream is relayed byte for byte.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatRequest) (io.ReadCloser, error) {
-	adapted := adaptChatRequest(clampTemperature(req))
+	adapted := adaptChatRequestWithContext(ctx, clampTemperature(req))
 	stream, err := p.ChatCompatible.StreamChatCompletion(ctx, adapted)
 	if err != nil {
 		return nil, err
@@ -74,7 +74,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatReque
 	if req != nil {
 		model = req.Model
 	}
-	return normalizeChatStream(stream, model), nil
+	return normalizeChatStreamWithContext(ctx, stream, model), nil
 }
 
 // Responses sends a Responses API request to MiniMax using chat-completions

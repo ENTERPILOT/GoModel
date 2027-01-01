@@ -190,6 +190,7 @@ var openAICompatibleTokenCostMappings = []tokenCostMapping{
 	{rawDataKey: "completion_reasoning_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.ReasoningOutputPerMtok }, side: sideOutput, unit: unitPerMtok, includedInBase: true},
 	{rawDataKey: "prompt_audio_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.AudioInputPerMtok }, side: sideInput, unit: unitPerMtok, includedInBase: true},
 	{rawDataKey: "completion_audio_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.AudioOutputPerMtok }, side: sideOutput, unit: unitPerMtok, includedInBase: true},
+	{rawDataKey: "prompt_image_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.InputImagePerMtok }, side: sideInput, unit: unitPerMtok, includedInBase: true},
 }
 
 // providerMappings defines the per-provider RawData key to pricing field
@@ -230,6 +231,7 @@ var providerMappings = map[string][]tokenCostMapping{
 		{rawDataKey: "completion_reasoning_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.ReasoningOutputPerMtok }, side: sideOutput, unit: unitPerMtok, includedInBase: true},
 		{rawDataKey: "prompt_audio_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.AudioInputPerMtok }, side: sideInput, unit: unitPerMtok, includedInBase: true},
 		{rawDataKey: "completion_audio_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.AudioOutputPerMtok }, side: sideOutput, unit: unitPerMtok, includedInBase: true},
+		{rawDataKey: "prompt_image_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.InputImagePerMtok }, side: sideInput, unit: unitPerMtok, includedInBase: true},
 	},
 	"groq": {
 		{rawDataKey: "cached_tokens", pricingField: func(p *core.ModelPricing) *float64 { return p.CachedInputPerMtok }, side: sideInput, unit: unitPerMtok, includedInBase: true},

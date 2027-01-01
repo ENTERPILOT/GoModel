@@ -122,13 +122,14 @@ func exportUsers(declared []config.UserConfig, stored []users.User) []config.Use
 			continue
 		}
 		result = append(result, config.UserConfig{
-			Path:               user.UserPath,
-			AllowedModels:      user.AllowedModels,
-			DefaultModel:       user.DefaultModel,
-			MaxReasoningEffort: user.MaxReasoningEffort,
-			MaxOutputTokens:    user.MaxOutputTokens,
-			APIAccess:          user.APIAccess,
-			Description:        user.Description,
+			Path:                      user.UserPath,
+			AllowedModels:             user.AllowedModels,
+			DefaultModel:              user.DefaultModel,
+			MaxReasoningEffort:        user.MaxReasoningEffort,
+			CapDefaultReasoningEffort: user.CapDefaultReasoningEffort,
+			MaxOutputTokens:           user.MaxOutputTokens,
+			APIAccess:                 user.APIAccess,
+			Description:               user.Description,
 		})
 	}
 	return result

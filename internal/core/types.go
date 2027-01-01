@@ -207,19 +207,152 @@ type Model struct {
 	Metadata *ModelMetadata `json:"metadata,omitempty"`
 }
 
+// ModelBehavior holds sparse request-adaptation and capability traits for a model.
+type ModelBehavior struct {
+	ThinkingMode                string   `json:"thinking_mode,omitempty" yaml:"thinking_mode,omitempty"`
+	ThinkingStyle               string   `json:"thinking_style,omitempty" yaml:"thinking_style,omitempty"`
+	ReasoningEfforts            []string `json:"reasoning_efforts,omitempty" yaml:"reasoning_efforts,omitempty"`
+	DefaultReasoningEffort      string   `json:"default_reasoning_effort,omitempty" yaml:"default_reasoning_effort,omitempty"`
+	MinThinkingBudget           *int     `json:"min_thinking_budget,omitempty" yaml:"min_thinking_budget,omitempty"`
+	Sampling                    string   `json:"sampling,omitempty" yaml:"sampling,omitempty"`
+	StopSequences               string   `json:"stop_sequences,omitempty" yaml:"stop_sequences,omitempty"`
+	MaxStopSequences            *int     `json:"max_stop_sequences,omitempty" yaml:"max_stop_sequences,omitempty"`
+	ForcedToolChoice            *bool    `json:"forced_tool_choice,omitempty" yaml:"forced_tool_choice,omitempty"`
+	ChatToolsRequireNoReasoning *bool    `json:"chat_tools_require_no_reasoning,omitempty" yaml:"chat_tools_require_no_reasoning,omitempty"`
+	UsesMaxCompletionTokens     *bool    `json:"uses_max_completion_tokens,omitempty" yaml:"uses_max_completion_tokens,omitempty"`
+	MidTurnSystemMessages       *bool    `json:"mid_turn_system_messages,omitempty" yaml:"mid_turn_system_messages,omitempty"`
+	ReasoningFormatParsed       *bool    `json:"reasoning_format_parsed,omitempty" yaml:"reasoning_format_parsed,omitempty"`
+	PromptCacheMinTokens        *int     `json:"prompt_cache_min_tokens,omitempty" yaml:"prompt_cache_min_tokens,omitempty"`
+	ExplicitPromptCache         *bool    `json:"explicit_prompt_cache,omitempty" yaml:"explicit_prompt_cache,omitempty"`
+}
+
+func cloneBoolPtr(v *bool) *bool {
+	if v == nil {
+		return nil
+	}
+	out := *v
+	return &out
+}
+
+// IsEmpty reports whether b is nil or sets no behavior fields.
+func (b *ModelBehavior) IsEmpty() bool {
+	return b == nil ||
+		(b.ThinkingMode == "" &&
+			b.ThinkingStyle == "" &&
+			len(b.ReasoningEfforts) == 0 &&
+			b.DefaultReasoningEffort == "" &&
+			b.MinThinkingBudget == nil &&
+			b.Sampling == "" &&
+			b.StopSequences == "" &&
+			b.MaxStopSequences == nil &&
+			b.ForcedToolChoice == nil &&
+			b.ChatToolsRequireNoReasoning == nil &&
+			b.UsesMaxCompletionTokens == nil &&
+			b.MidTurnSystemMessages == nil &&
+			b.ReasoningFormatParsed == nil &&
+			b.PromptCacheMinTokens == nil &&
+			b.ExplicitPromptCache == nil)
+}
+
+// Clone returns a deep copy of b.
+func (b *ModelBehavior) Clone() *ModelBehavior {
+	if b.IsEmpty() {
+		return nil
+	}
+	out := *b
+	if len(b.ReasoningEfforts) > 0 {
+		out.ReasoningEfforts = append([]string(nil), b.ReasoningEfforts...)
+	} else {
+		out.ReasoningEfforts = nil
+	}
+	out.MinThinkingBudget = cloneIntPtr(b.MinThinkingBudget)
+	out.MaxStopSequences = cloneIntPtr(b.MaxStopSequences)
+	out.ForcedToolChoice = cloneBoolPtr(b.ForcedToolChoice)
+	out.ChatToolsRequireNoReasoning = cloneBoolPtr(b.ChatToolsRequireNoReasoning)
+	out.UsesMaxCompletionTokens = cloneBoolPtr(b.UsesMaxCompletionTokens)
+	out.MidTurnSystemMessages = cloneBoolPtr(b.MidTurnSystemMessages)
+	out.ReasoningFormatParsed = cloneBoolPtr(b.ReasoningFormatParsed)
+	out.PromptCacheMinTokens = cloneIntPtr(b.PromptCacheMinTokens)
+	out.ExplicitPromptCache = cloneBoolPtr(b.ExplicitPromptCache)
+	return &out
+}
+
+// MergeBehavior merges override onto base field-by-field without mutating inputs.
+func MergeBehavior(base, override *ModelBehavior) *ModelBehavior {
+	if override == nil {
+		return base.Clone()
+	}
+	if base == nil {
+		return override.Clone()
+	}
+	out := base.Clone()
+	if out == nil {
+		return override.Clone()
+	}
+	if override.ThinkingMode != "" {
+		out.ThinkingMode = override.ThinkingMode
+	}
+	if override.ThinkingStyle != "" {
+		out.ThinkingStyle = override.ThinkingStyle
+	}
+	if len(override.ReasoningEfforts) > 0 {
+		out.ReasoningEfforts = append([]string(nil), override.ReasoningEfforts...)
+	}
+	if override.DefaultReasoningEffort != "" {
+		out.DefaultReasoningEffort = override.DefaultReasoningEffort
+	}
+	if override.MinThinkingBudget != nil {
+		out.MinThinkingBudget = cloneIntPtr(override.MinThinkingBudget)
+	}
+	if override.Sampling != "" {
+		out.Sampling = override.Sampling
+	}
+	if override.StopSequences != "" {
+		out.StopSequences = override.StopSequences
+	}
+	if override.MaxStopSequences != nil {
+		out.MaxStopSequences = cloneIntPtr(override.MaxStopSequences)
+	}
+	if override.ForcedToolChoice != nil {
+		out.ForcedToolChoice = cloneBoolPtr(override.ForcedToolChoice)
+	}
+	if override.ChatToolsRequireNoReasoning != nil {
+		out.ChatToolsRequireNoReasoning = cloneBoolPtr(override.ChatToolsRequireNoReasoning)
+	}
+	if override.UsesMaxCompletionTokens != nil {
+		out.UsesMaxCompletionTokens = cloneBoolPtr(override.UsesMaxCompletionTokens)
+	}
+	if override.MidTurnSystemMessages != nil {
+		out.MidTurnSystemMessages = cloneBoolPtr(override.MidTurnSystemMessages)
+	}
+	if override.ReasoningFormatParsed != nil {
+		out.ReasoningFormatParsed = cloneBoolPtr(override.ReasoningFormatParsed)
+	}
+	if override.PromptCacheMinTokens != nil {
+		out.PromptCacheMinTokens = cloneIntPtr(override.PromptCacheMinTokens)
+	}
+	if override.ExplicitPromptCache != nil {
+		out.ExplicitPromptCache = cloneBoolPtr(override.ExplicitPromptCache)
+	}
+	return out
+}
+
 // ModelMetadata holds enriched metadata from the external model registry.
 // YAML tags mirror the JSON field names so operators can declare metadata
 // overrides in config.yaml in the same shape that appears in /v1/models output.
 type ModelMetadata struct {
 	DisplayName     string                  `json:"display_name,omitempty" yaml:"display_name,omitempty"`
 	Description     string                  `json:"description,omitempty" yaml:"description,omitempty"`
+	OwnedBy         string                  `json:"owned_by,omitempty" yaml:"owned_by,omitempty"`
 	Family          string                  `json:"family,omitempty" yaml:"family,omitempty"`
 	Modes           []string                `json:"modes,omitempty" yaml:"modes,omitempty"`
+	Endpoints       []string                `json:"endpoints,omitempty" yaml:"endpoints,omitempty"`
 	Categories      []ModelCategory         `json:"categories,omitempty" yaml:"categories,omitempty"`
 	Tags            []string                `json:"tags,omitempty" yaml:"tags,omitempty"`
 	ContextWindow   *int                    `json:"context_window,omitempty" yaml:"context_window,omitempty"`
 	MaxOutputTokens *int                    `json:"max_output_tokens,omitempty" yaml:"max_output_tokens,omitempty"`
 	Capabilities    map[string]bool         `json:"capabilities,omitempty" yaml:"capabilities,omitempty"`
+	Behavior        *ModelBehavior          `json:"behavior,omitempty" yaml:"behavior,omitempty"`
 	Rankings        map[string]ModelRanking `json:"rankings,omitempty" yaml:"rankings,omitempty"`
 	Pricing         *ModelPricing           `json:"pricing,omitempty" yaml:"pricing,omitempty"`
 	PricingSources  map[string]string       `json:"pricing_sources,omitempty" yaml:"-"`
@@ -227,9 +360,10 @@ type ModelMetadata struct {
 
 // ModelRanking holds one benchmark or leaderboard entry for a model.
 type ModelRanking struct {
-	Elo  *float64 `json:"elo,omitempty" yaml:"elo,omitempty"`
-	Rank *int     `json:"rank,omitempty" yaml:"rank,omitempty"`
-	AsOf string   `json:"as_of,omitempty" yaml:"as_of,omitempty"`
+	Score *float64 `json:"score,omitempty" yaml:"score,omitempty"`
+	Elo   *float64 `json:"elo,omitempty" yaml:"elo,omitempty"`
+	Rank  *int     `json:"rank,omitempty" yaml:"rank,omitempty"`
+	AsOf  string   `json:"as_of,omitempty" yaml:"as_of,omitempty"`
 }
 
 // ModelCategory represents a model's functional category for UI grouping.
@@ -256,10 +390,13 @@ var modeToCategory = map[string]ModelCategory{
 	"image_edit":          CategoryImage,
 	"audio_transcription": CategoryAudio,
 	"audio_speech":        CategoryAudio,
+	"realtime":            CategoryAudio,
 	"video_generation":    CategoryVideo,
+	"video_edit":          CategoryVideo,
 	"moderation":          CategoryUtility,
 	"ocr":                 CategoryUtility,
 	"search":              CategoryUtility,
+	"code_interpreter":    CategoryUtility,
 }
 
 // CategoriesForModes returns deduplicated ModelCategory values for the given mode strings.
@@ -296,17 +433,19 @@ func AllCategories() []ModelCategory {
 
 // ModelPricing holds pricing information for cost calculation.
 type ModelPricing struct {
-	Currency               string   `json:"currency" yaml:"currency"`
-	InputPerMtok           *float64 `json:"input_per_mtok,omitempty" yaml:"input_per_mtok,omitempty"`
-	OutputPerMtok          *float64 `json:"output_per_mtok,omitempty" yaml:"output_per_mtok,omitempty"`
-	CachedInputPerMtok     *float64 `json:"cached_input_per_mtok,omitempty" yaml:"cached_input_per_mtok,omitempty"`
-	CacheWritePerMtok      *float64 `json:"cache_write_per_mtok,omitempty" yaml:"cache_write_per_mtok,omitempty"`
-	CacheWrite1hPerMtok    *float64 `json:"cache_write_1h_per_mtok,omitempty" yaml:"cache_write_1h_per_mtok,omitempty"` // Anthropic 1-hour TTL cache writes; cache_write_per_mtok prices the default 5-minute ones
-	ReasoningOutputPerMtok *float64 `json:"reasoning_output_per_mtok,omitempty" yaml:"reasoning_output_per_mtok,omitempty"`
-	BatchInputPerMtok      *float64 `json:"batch_input_per_mtok,omitempty" yaml:"batch_input_per_mtok,omitempty"`
-	BatchOutputPerMtok     *float64 `json:"batch_output_per_mtok,omitempty" yaml:"batch_output_per_mtok,omitempty"`
-	AudioInputPerMtok      *float64 `json:"audio_input_per_mtok,omitempty" yaml:"audio_input_per_mtok,omitempty"`
-	AudioOutputPerMtok     *float64 `json:"audio_output_per_mtok,omitempty" yaml:"audio_output_per_mtok,omitempty"`
+	Currency                string   `json:"currency" yaml:"currency"`
+	InputPerMtok            *float64 `json:"input_per_mtok,omitempty" yaml:"input_per_mtok,omitempty"`
+	OutputPerMtok           *float64 `json:"output_per_mtok,omitempty" yaml:"output_per_mtok,omitempty"`
+	CachedInputPerMtok      *float64 `json:"cached_input_per_mtok,omitempty" yaml:"cached_input_per_mtok,omitempty"`
+	CacheWritePerMtok       *float64 `json:"cache_write_per_mtok,omitempty" yaml:"cache_write_per_mtok,omitempty"`
+	CacheWrite1hPerMtok     *float64 `json:"cache_write_1h_per_mtok,omitempty" yaml:"cache_write_1h_per_mtok,omitempty"` // Anthropic 1-hour TTL cache writes; cache_write_per_mtok prices the default 5-minute ones
+	ReasoningOutputPerMtok  *float64 `json:"reasoning_output_per_mtok,omitempty" yaml:"reasoning_output_per_mtok,omitempty"`
+	BatchInputPerMtok       *float64 `json:"batch_input_per_mtok,omitempty" yaml:"batch_input_per_mtok,omitempty"`
+	BatchOutputPerMtok      *float64 `json:"batch_output_per_mtok,omitempty" yaml:"batch_output_per_mtok,omitempty"`
+	AudioInputPerMtok       *float64 `json:"audio_input_per_mtok,omitempty" yaml:"audio_input_per_mtok,omitempty"`
+	AudioOutputPerMtok      *float64 `json:"audio_output_per_mtok,omitempty" yaml:"audio_output_per_mtok,omitempty"`
+	InputImagePerMtok       *float64 `json:"input_image_per_mtok,omitempty" yaml:"input_image_per_mtok,omitempty"`
+	CachedInputImagePerMtok *float64 `json:"cached_input_image_per_mtok,omitempty" yaml:"cached_input_image_per_mtok,omitempty"`
 	// OutputImagePerMtok prices generated image tokens, which providers bill at a
 	// different rate from text output (Gemini 3 Pro Image: $120/Mtok image
 	// output versus $12/Mtok text). It is the output rate on the image endpoints.
@@ -360,6 +499,8 @@ func (p *ModelPricing) FieldSources(source string) map[string]string {
 	add("batch_output_per_mtok", p.BatchOutputPerMtok)
 	add("audio_input_per_mtok", p.AudioInputPerMtok)
 	add("audio_output_per_mtok", p.AudioOutputPerMtok)
+	add("input_image_per_mtok", p.InputImagePerMtok)
+	add("cached_input_image_per_mtok", p.CachedInputImagePerMtok)
 	add("output_image_per_mtok", p.OutputImagePerMtok)
 	add("per_image", p.PerImage)
 	add("input_per_image", p.InputPerImage)
@@ -406,12 +547,13 @@ func cloneIntPtr(v *int) *int {
 }
 
 // CloneModelRanking returns a deep copy so the caller can mutate pointer
-// fields (Elo, Rank) without affecting the original.
+// fields (Score, Elo, Rank) without affecting the original.
 func CloneModelRanking(r ModelRanking) ModelRanking {
 	return ModelRanking{
-		Elo:  cloneFloatPtr(r.Elo),
-		Rank: cloneIntPtr(r.Rank),
-		AsOf: r.AsOf,
+		Score: cloneFloatPtr(r.Score),
+		Elo:   cloneFloatPtr(r.Elo),
+		Rank:  cloneIntPtr(r.Rank),
+		AsOf:  r.AsOf,
 	}
 }
 
@@ -432,6 +574,8 @@ func (p *ModelPricing) Clone() *ModelPricing {
 	out.BatchOutputPerMtok = cloneFloatPtr(p.BatchOutputPerMtok)
 	out.AudioInputPerMtok = cloneFloatPtr(p.AudioInputPerMtok)
 	out.AudioOutputPerMtok = cloneFloatPtr(p.AudioOutputPerMtok)
+	out.InputImagePerMtok = cloneFloatPtr(p.InputImagePerMtok)
+	out.CachedInputImagePerMtok = cloneFloatPtr(p.CachedInputImagePerMtok)
 	out.OutputImagePerMtok = cloneFloatPtr(p.OutputImagePerMtok)
 	out.PerImage = cloneFloatPtr(p.PerImage)
 	out.InputPerImage = cloneFloatPtr(p.InputPerImage)
@@ -471,6 +615,11 @@ func (m *ModelMetadata) Clone() *ModelMetadata {
 	} else {
 		out.Modes = nil
 	}
+	if len(m.Endpoints) > 0 {
+		out.Endpoints = append([]string(nil), m.Endpoints...)
+	} else {
+		out.Endpoints = nil
+	}
 	if len(m.Categories) > 0 {
 		out.Categories = append([]ModelCategory(nil), m.Categories...)
 	} else {
@@ -499,6 +648,7 @@ func (m *ModelMetadata) Clone() *ModelMetadata {
 	}
 	out.ContextWindow = cloneIntPtr(m.ContextWindow)
 	out.MaxOutputTokens = cloneIntPtr(m.MaxOutputTokens)
+	out.Behavior = m.Behavior.Clone()
 	out.Pricing = m.Pricing.Clone()
 	if len(m.PricingSources) > 0 {
 		out.PricingSources = make(map[string]string, len(m.PricingSources))

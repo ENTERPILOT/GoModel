@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/providers"
 )
 
 // chatToolPreambleTokens is what Chat Completions bills on top of the
@@ -27,8 +28,10 @@ func (p *Provider) CountChatTokens(ctx context.Context, req *core.ChatRequest) (
 	// the member, so it is dropped first.
 	counted := *req
 	counted.ExtraFields = req.ExtraFields.Without("stop")
-	countedReq := &counted
-	_, viaResponses := responsesRoute(countedReq)
+	countedReq := providers.ChatWithinEffortCeiling(ctx, &counted, func(candidate *core.ChatRequest) string {
+		return sentEffortWithContext(ctx, candidate)
+	})
+	_, viaResponses := responsesRouteWithContext(ctx, countedReq)
 	if !viaResponses {
 		adapted, err := p.adaptedChatRequest(ctx, countedReq)
 		if err != nil {
@@ -36,7 +39,7 @@ func (p *Provider) CountChatTokens(ctx context.Context, req *core.ChatRequest) (
 		}
 		countedReq = adapted
 	}
-	responsesReq, err := chatToResponsesRequest(countedReq)
+	responsesReq, err := chatToResponsesRequestWithContext(ctx, countedReq)
 	if err != nil {
 		return 0, core.ErrMessagesTokenCountUnsupported
 	}
@@ -48,7 +51,8 @@ func (p *Provider) CountChatTokens(ctx context.Context, req *core.ChatRequest) (
 		return 0, err
 	}
 	count := resp.InputTokens
-	if !viaResponses && len(countedReq.Tools) > 0 && isGPT5PlusModel(countedReq.Model) {
+	traits := core.ResolveModelTraits(ctx, "openai", countedReq.Model)
+	if !viaResponses && len(countedReq.Tools) > 0 && traits.Has(core.TraitGPT5PlusChatToolsPreamble) {
 		count += chatToolPreambleTokens
 	}
 	return count, nil

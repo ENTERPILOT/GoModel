@@ -179,13 +179,14 @@ A denied request receives `400` with code `model_access_denied`.
 
 ## Request policy
 
-A node can also shape the requests below it. All three fields are unset by
+A node can also shape the requests below it. All policy fields are unset (or `false`) by
 default, so nothing changes until you set one:
 
 | Field                  | Effect                                                         | Inheritance           |
 | ---------------------- | -------------------------------------------------------------- | --------------------- |
 | `default_model`        | serves a request that names neither a `model` nor a `provider` | the nearest path wins |
 | `max_reasoning_effort` | lowers a higher reasoning effort to this level                 | the lowest ceiling wins |
+| `cap_default_reasoning_effort` | when `true`, also caps implicit default reasoning on default-on and always-on models to `max_reasoning_effort` when the request omits reasoning | `true` on any ancestor enables it |
 | `max_output_tokens`    | lowers a higher output token limit to this number, and sets it on a request that sends none | the lowest ceiling wins |
 
 ```yaml
@@ -421,12 +422,12 @@ declared policy fails startup.
 | `PUT`    | `/admin/auth-keys/{id}/allowed-models`  | Replace one API key's allowlist           |
 
 `PUT /admin/users` takes `user_path`, `allowed_models`, `default_model`,
-`max_reasoning_effort`, `max_output_tokens`, `api_access`, and `description`. It replaces the
+`max_reasoning_effort`, `cap_default_reasoning_effort`, `max_output_tokens`, `api_access`, and `description`. It replaces the
 allowlist and the description, and keeps a request policy field
-(`default_model`, `max_reasoning_effort`, `max_output_tokens`) or an
+(`default_model`, `max_reasoning_effort`, `cap_default_reasoning_effort`, `max_output_tokens`) or an
 `api_access` list that the body
 leaves out or sets to `null`, so a client that does not send them cannot lift a ceiling or a limit; send
-`""`, `0`, or `[]` to clear one. `GET /admin/users` returns each
+`""`, `false`, `0`, or `[]` to clear one. `GET /admin/users` returns each
 node's own fields, a `request_policy` object with the values in force and
 the path each comes from (`default_model_from`, `max_reasoning_effort_from`,
 `max_output_tokens_from`), and `api_access_limits`, the API access lists in

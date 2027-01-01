@@ -138,7 +138,7 @@ func stripTerminalReleaseDateSuffix(modelID string) (string, bool) {
 
 func resolveDirect(list *ModelList, providerType string, modelID string) (*ModelEntry, *ProviderModelEntry) {
 	if providerType != "" {
-		if entry, ok := list.ProviderModels[providerType+"/"+modelID]; ok {
+		if entry, ok := list.ProviderModels[providerType+"/"+modelID]; ok && entry.Enabled {
 			pm := entry
 			return resolveModelRef(list, providerType, pm.ModelRef, &pm)
 		}
@@ -159,7 +159,7 @@ func resolveReverseProviderModelID(list *ModelList, providerType string, modelID
 		return nil, nil
 	}
 	pmEntry, ok := list.ProviderModels[compositeKey]
-	if !ok {
+	if !ok || !pmEntry.Enabled {
 		return nil, nil
 	}
 	pm := pmEntry
@@ -218,7 +218,7 @@ func selectAliasModelRef(list *ModelList, providerType string, targets []aliasTa
 	if providerType != "" {
 		withProviderOverride := make([]string, 0, len(bestRefs))
 		for _, modelRef := range bestRefs {
-			if _, ok := list.ProviderModels[providerType+"/"+modelRef]; ok {
+			if entry, ok := list.ProviderModels[providerType+"/"+modelRef]; ok && entry.Enabled {
 				withProviderOverride = append(withProviderOverride, modelRef)
 			}
 		}
@@ -243,7 +243,7 @@ func aliasTargetScore(providerType string, target aliasTarget) int {
 
 func resolveModelRef(list *ModelList, providerType, modelRef string, pm *ProviderModelEntry) (*ModelEntry, *ProviderModelEntry) {
 	if pm == nil && providerType != "" {
-		if entry, ok := list.ProviderModels[providerType+"/"+modelRef]; ok {
+		if entry, ok := list.ProviderModels[providerType+"/"+modelRef]; ok && entry.Enabled {
 			providerModel := entry
 			pm = &providerModel
 		}
@@ -265,44 +265,78 @@ func buildMetadata(model *ModelEntry, pm *ProviderModelEntry) *core.ModelMetadat
 		if model.Description != nil {
 			meta.Description = *model.Description
 		}
+		if model.OwnedBy != nil {
+			meta.OwnedBy = *model.OwnedBy
+		}
 		if model.Family != nil {
 			meta.Family = *model.Family
 		}
-		meta.Modes = model.Modes
+		if len(model.Modes) > 0 {
+			meta.Modes = append([]string(nil), model.Modes...)
+		}
 		meta.Categories = core.CategoriesForModes(model.Modes)
-		meta.Tags = model.Tags
-		meta.ContextWindow = model.ContextWindow
-		meta.MaxOutputTokens = model.MaxOutputTokens
-		meta.Capabilities = model.Capabilities
+		if len(model.Tags) > 0 {
+			meta.Tags = append([]string(nil), model.Tags...)
+		}
+		if model.ContextWindow != nil {
+			v := *model.ContextWindow
+			meta.ContextWindow = &v
+		}
+		if model.MaxOutputTokens != nil {
+			v := *model.MaxOutputTokens
+			meta.MaxOutputTokens = &v
+		}
+		if len(model.Capabilities) > 0 {
+			meta.Capabilities = maps.Clone(model.Capabilities)
+		}
+		meta.Behavior = model.Behavior.Clone()
 		meta.Rankings = buildRankings(model.Rankings)
-		meta.Pricing = model.Pricing
+		meta.Pricing = model.Pricing.Clone()
 		meta.PricingSources = model.Pricing.FieldSources(core.ModelPricingSourceModelRegistry)
 	}
 
 	// Apply provider_model overrides (non-nil fields win)
 	if pm != nil {
 		if pm.ContextWindow != nil {
-			meta.ContextWindow = pm.ContextWindow
+			v := *pm.ContextWindow
+			meta.ContextWindow = &v
 		}
 		if pm.MaxOutputTokens != nil {
-			meta.MaxOutputTokens = pm.MaxOutputTokens
+			v := *pm.MaxOutputTokens
+			meta.MaxOutputTokens = &v
+		}
+		if len(pm.Endpoints) > 0 {
+			meta.Endpoints = append([]string(nil), pm.Endpoints...)
 		}
 		if pm.Pricing != nil {
-			meta.Pricing = pm.Pricing
+			meta.Pricing = pm.Pricing.Clone()
 			meta.PricingSources = pm.Pricing.FieldSources(core.ModelPricingSourceModelRegistry)
 		}
 		if pm.Capabilities != nil {
-			meta.Capabilities = pm.Capabilities
+			meta.Capabilities = maps.Clone(pm.Capabilities)
+		}
+		if pm.Behavior != nil {
+			meta.Behavior = core.MergeBehavior(meta.Behavior, pm.Behavior)
 		}
 	}
 
-	// Input modalities describe the model itself, so they also fill gaps in
-	// a provider_model capabilities override.
-	if model != nil {
+	// Input modalities describe a text-generation model's multimodal inputs,
+	// so they also fill gaps in a provider_model capabilities override.
+	if model != nil && (len(model.Modes) == 0 || hasTextGenerationMode(model.Modes)) {
 		meta.Capabilities = withModalityCapabilities(meta.Capabilities, model.Capabilities, model.Modalities)
 	}
 
 	return meta
+}
+
+func hasTextGenerationMode(modes []string) bool {
+	for _, mode := range modes {
+		switch mode {
+		case "chat", "responses", "completion":
+			return true
+		}
+	}
+	return false
 }
 
 // withModalityCapabilities adds the capabilities a catalog entry expresses
@@ -345,13 +379,18 @@ func buildRankings(rankings map[string]RankingEntry) map[string]core.ModelRankin
 
 	result := make(map[string]core.ModelRanking, len(rankings))
 	for name, ranking := range rankings {
-		entry := core.ModelRanking{
-			Rank: ranking.Rank,
+		entry := core.ModelRanking{}
+		if ranking.Rank != nil {
+			v := *ranking.Rank
+			entry.Rank = &v
+		}
+		if ranking.Score != nil {
+			v := *ranking.Score
+			entry.Score = &v
 		}
 		if ranking.Elo != nil {
-			entry.Elo = ranking.Elo
-		} else if ranking.Score != nil {
-			entry.Elo = ranking.Score
+			v := *ranking.Elo
+			entry.Elo = &v
 		}
 		if ranking.AsOf != nil {
 			entry.AsOf = *ranking.AsOf

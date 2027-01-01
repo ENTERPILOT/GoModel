@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/enterpilot/gomodel/internal/core"
@@ -47,7 +48,7 @@ func (p *Provider) ListVoices(ctx context.Context, req *core.AudioVoicesRequest)
 	if req == nil || !isOpenAIHost(p.GetBaseURL()) {
 		return p.CompatibleProvider.ListVoices(ctx, req)
 	}
-	voices := builtinVoices(req.Model)
+	voices := builtinVoicesWithContext(ctx, req.Model)
 	if voices == nil {
 		return nil, core.NewAudioVoicesUnsupportedError(req.Model)
 	}
@@ -59,14 +60,18 @@ func (p *Provider) ListVoices(ctx context.Context, req *core.AudioVoicesRequest)
 	return &core.AudioVoicesResponse{Voices: append(voices, custom...)}, nil
 }
 
-// builtinVoices returns the built-in voices a speech model supports: the
-// smaller set for the tts-1 family (tts-1, tts-1-hd and their snapshots), all
-// of them for the other speech models, which carry "tts" in their name
-// (gpt-4o-mini-tts and its snapshots). It returns nil for any other model.
-func builtinVoices(model string) []core.AudioVoice {
+// builtinVoicesWithContext returns the built-in voices a speech model supports:
+// the smaller set for the tts-1 family (tts-1, tts-1-hd and their snapshots),
+// all of them for other speech models (TraitSupportsAudioSpeech), and nil for
+// any other model.
+func builtinVoicesWithContext(ctx context.Context, model string) []core.AudioVoice {
+	if meta := core.ModelMetadataFromContext(ctx); meta != nil && len(meta.Modes) > 0 && !slices.Contains(meta.Modes, "audio_speech") {
+		return nil
+	}
 	m := strings.ToLower(strings.TrimSpace(model))
 	legacyOnly := m == "tts-1" || strings.HasPrefix(m, "tts-1-")
-	if !legacyOnly && !strings.Contains(m, "tts") {
+	traits := core.ResolveModelTraits(ctx, "openai", model)
+	if !legacyOnly && !traits.Has(core.TraitSupportsAudioSpeech) {
 		return nil
 	}
 	voices := make([]core.AudioVoice, 0, len(openAIVoices))

@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/goccy/go-json"
@@ -64,98 +63,25 @@ func newProvider(compat *openai.CompatibleProvider, keys *providers.Keyring) *Pr
 
 func compatibleConfig(baseURL string) openai.CompatibleProviderConfig {
 	return openai.CompatibleProviderConfig{
-		ProviderName:       "xai",
-		BaseURL:            baseURL,
-		SetHeaders:         setHeaders,
-		AdaptChatRequest:   adaptChatRequest,
-		ChatRequestHeaders: xGrokConversationHeaders,
+		ProviderName:            "xai",
+		BaseURL:                 baseURL,
+		SetHeaders:              setHeaders,
+		AdaptChatRequestContext: adaptChatRequestWithContext,
+		ChatRequestHeaders:      xGrokConversationHeaders,
 	}
 }
 
-// adaptChatRequest rewrites GoModel's common reasoning shape into xAI's
-// OpenAI-compatible chat extension. The xAI Chat Completions API accepts
-// reasoning_effort as a top-level string (e.g. grok-4.5: low/medium/high,
-// default high), not "reasoning": {"effort": "..."}; the nested shape is
-// native only to xAI's Responses API, which passes through untouched.
-// Models that do not take a configurable effort reject the parameter
-// outright, so it is dropped for them instead of forwarded.
-func adaptChatRequest(req *core.ChatRequest) (*core.ChatRequest, error) {
-	if req == nil || req.Reasoning == nil {
-		return req, nil
-	}
-	effort := strings.TrimSpace(req.Reasoning.Effort)
-	if effort == "" || rejectsReasoningEffort(req.Model) {
-		return providers.DropReasoning(req), nil
-	}
-	return providers.AdaptReasoningEffortRequest(req, normalizeReasoningEffort(req.Model, effort))
+func adaptChatRequestWithContext(ctx context.Context, req *core.ChatRequest) (*core.ChatRequest, error) {
+	adapted, _, err := providers.AdaptChatEffortFromTraits(ctx, req, "xai")
+	return adapted, err
 }
 
-// rejectsReasoningEffort reports whether an xAI chat model answers 400
-// "Model ... does not support parameter reasoningEffort": the explicit
-// "-non-reasoning" Grok variants, the grok-build coding family (it thinks,
-// but the effort is fixed), grok-2, and grok-3 (only grok-3-mini takes an
-// effort). Unknown ids are not included, so a new reasoning model keeps the
-// parameter before this list learns about it.
-func rejectsReasoningEffort(model string) bool {
-	m := strings.ToLower(strings.TrimSpace(model))
-	if i := strings.LastIndex(m, "/"); i >= 0 {
-		m = m[i+1:]
-	}
-	switch {
-	case strings.Contains(m, "non-reasoning"):
-		return true
-	case strings.HasPrefix(m, "grok-build"):
-		return true
-	case strings.HasPrefix(m, "grok-2"):
-		return true
-	case strings.HasPrefix(m, "grok-3"):
-		return !strings.Contains(m, "mini")
-	default:
-		return false
-	}
-}
-
-// normalizeReasoningEffort downgrades GoModel effort levels xAI does not
-// accept to their nearest equivalent. The multi-agent Grok family accepts
-// "xhigh" (it selects the agent count), and grok-4.6 and later frontier
-// models document it as a regular top effort level; older models top out
-// at "high". Unknown values pass through for the upstream to judge. See
-// docs/providers/xai.mdx for the user-facing table.
 func normalizeReasoningEffort(model, effort string) string {
-	normalized := strings.ToLower(strings.TrimSpace(effort))
-	switch normalized {
-	case "xhigh", "max":
-		if supportsXHighEffort(model) {
-			return "xhigh"
-		}
-		return "high"
-	default:
-		return normalized
+	mapped, keep := core.CompileModelRuntimeTraits("xai", model, nil).ClampEffort(effort)
+	if !keep {
+		return ""
 	}
-}
-
-// supportsXHighEffort reports whether the model documents the "xhigh"
-// reasoning effort level: the multi-agent family and grok-4.6+.
-// Non-multi-agent grok-4.20 models are excluded: the 4.20 family
-// predates 4.6 as an experimental release, not a successor.
-func supportsXHighEffort(model string) bool {
-	model = strings.ToLower(model)
-	if strings.Contains(model, "multi-agent") {
-		return true
-	}
-	rest, ok := strings.CutPrefix(model, "grok-4.")
-	if !ok {
-		return false
-	}
-	digits := rest
-	if i := strings.IndexFunc(rest, func(r rune) bool { return r < '0' || r > '9' }); i >= 0 {
-		digits = rest[:i]
-	}
-	minor, err := strconv.Atoi(digits)
-	if err != nil {
-		return false
-	}
-	return minor >= 6 && minor != 20
+	return mapped
 }
 
 // SetBaseURL allows configuring a custom base URL for the provider
@@ -275,20 +201,75 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatReque
 // generation, so dropping it is preferable to relaying an error the client
 // cannot act on. The caller's request is left untouched so the gateway can
 // still echo the member back to the client.
-func adaptResponsesRequest(req *core.ResponsesRequest) *core.ResponsesRequest {
-	if req == nil || len(req.Metadata) == 0 {
-		return req
+func adaptResponsesRequestWithContext(ctx context.Context, req *core.ResponsesRequest) *core.ResponsesRequest {
+	if req == nil {
+		return nil
 	}
-	slog.Warn("dropping metadata; xai rejects the member on /responses",
-		"model", req.Model, "keys", len(req.Metadata))
-	adapted := *req
-	adapted.Metadata = nil
-	return &adapted
+	adapted := req
+	cloned := false
+	clone := func() *core.ResponsesRequest {
+		if !cloned {
+			cp := *adapted
+			adapted = &cp
+			cloned = true
+		}
+		return adapted
+	}
+	if len(req.Metadata) > 0 {
+		slog.Warn("dropping metadata; xai rejects the member on /responses",
+			"model", req.Model, "keys", len(req.Metadata))
+		clone().Metadata = nil
+	}
+	traits := core.ResolveModelTraits(ctx, "xai", req.Model)
+	if traits.ThinkingMode == core.ThinkingUnsupported {
+		if req.Reasoning != nil {
+			clone().Reasoning = nil
+		}
+		return adapted
+	}
+	ceilings := core.RequestCeilingsFromContext(ctx)
+	effort := ""
+	if req.Reasoning != nil {
+		effort = strings.TrimSpace(req.Reasoning.Effort)
+	}
+	if effort != "" {
+		if mapped, keep := traits.ClampEffortWithinCeiling(effort, ceilings.ReasoningEffort); !keep {
+			if req.Reasoning.Summary != "" {
+				clone().Reasoning = &core.Reasoning{Summary: req.Reasoning.Summary}
+			} else {
+				clone().Reasoning = nil
+			}
+		} else if mapped != req.Reasoning.Effort {
+			r := *req.Reasoning
+			r.Effort = mapped
+			clone().Reasoning = &r
+		}
+		return adapted
+	}
+	if ceilings.CapDefaultReasoningEffort && ceilings.ReasoningEffort != "" &&
+		(traits.ThinkingMode == core.ThinkingDefaultOn || traits.ThinkingMode == core.ThinkingAlwaysOn) {
+		ceilingRank := core.EffortRankIndex(ceilings.ReasoningEffort)
+		if ceilingRank >= 0 && (traits.DefaultEffortRank < 0 || int(traits.DefaultEffortRank) > ceilingRank) {
+			if mapped, keep := traits.ClampEffortWithinCeiling(ceilings.ReasoningEffort, ceilings.ReasoningEffort); keep {
+				var r core.Reasoning
+				if req.Reasoning != nil {
+					r = *req.Reasoning
+				}
+				r.Effort = mapped
+				clone().Reasoning = &r
+				return adapted
+			}
+		}
+	}
+	if req.Reasoning != nil && req.Reasoning.Summary == "" {
+		clone().Reasoning = nil
+	}
+	return adapted
 }
 
 // Responses sends a Responses API request to xAI's native /responses endpoint.
 func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*core.ResponsesResponse, error) {
-	return p.compat.Responses(ctx, adaptResponsesRequest(req))
+	return p.compat.Responses(ctx, adaptResponsesRequestWithContext(ctx, req))
 }
 
 // StreamResponses returns a normalized streaming Responses API body.
@@ -297,7 +278,7 @@ func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*
 // synthesize a terminal `data: [DONE]` marker on completed streams. Callers
 // remain responsible for closing the returned stream.
 func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesRequest) (io.ReadCloser, error) {
-	return p.compat.StreamResponses(ctx, adaptResponsesRequest(req))
+	return p.compat.StreamResponses(ctx, adaptResponsesRequestWithContext(ctx, req))
 }
 
 // Embeddings sends an embeddings request to xAI

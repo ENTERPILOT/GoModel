@@ -25,16 +25,26 @@ var googleCompatRejectedFields = []string{
 	"safety_identifier", "verbosity", "web_search_options",
 }
 
-// adaptChatRequest rewrites a ChatRequest for Gemini's OpenAI-compatible
-// endpoint: members it rejects are dropped, a "stop" list is capped at the
-// five entries the endpoint accepts, unsigned Gemini 3+ tool calls get
-// the validator placeholder, and the reasoning effort becomes the top-level
-// "reasoning_effort" string the endpoint reads (not the nested
-// "reasoning": {"effort": "..."} object), clamped to a level the model has.
 func adaptChatRequest(req *core.ChatRequest) (*core.ChatRequest, error) {
-	req, err := providers.CapStopSequences(req, maxStopSequences)
-	if err != nil {
-		return nil, err
+	return adaptChatRequestWithContext(context.Background(), req)
+}
+
+func adaptChatRequestWithContext(ctx context.Context, req *core.ChatRequest) (*core.ChatRequest, error) {
+	traits := core.ResolveModelTraits(ctx, "gemini", req.Model)
+	maxStops := maxStopSequences
+	if traits.MaxStopSequences > 0 {
+		maxStops = min(int(traits.MaxStopSequences), maxStopSequences)
+	}
+	if traits.StopSequences == core.StopSequencesUnsupported {
+		adapted := *req
+		adapted.ExtraFields = adapted.ExtraFields.Without("stop")
+		req = &adapted
+	} else {
+		var err error
+		req, err = providers.CapStopSequences(req, maxStops)
+		if err != nil {
+			return nil, err
+		}
 	}
 	adapted := *req
 	adapted.ExtraFields = req.ExtraFields.Without(googleCompatRejectedFields...)
@@ -46,43 +56,44 @@ func adaptChatRequest(req *core.ChatRequest) (*core.ChatRequest, error) {
 		return nil, err
 	}
 	adapted.Tools, adapted.ToolChoice = tools, choice
-	effort := nativeReasoningEffort(req)
+	effort := providers.EffectiveChatEffort(ctx, &adapted, traits)
 	if effort == "" {
+		if adapted.Reasoning != nil {
+			return providers.DropReasoning(&adapted), nil
+		}
 		return &adapted, nil
 	}
-	if isGemmaModel(req.Model) {
-		// Gemma has no thinking level; the endpoint rejects every value.
-		adapted.ExtraFields = adapted.ExtraFields.Without("reasoning_effort")
-		return providers.DropReasoning(&adapted), nil
+	if traits.ThinkingMode == core.ThinkingUnsupported {
+		// Non-thinking models (e.g. Gemma) reject every reasoning_effort value.
+		return providers.DropAllChatReasoning(&adapted), nil
 	}
-	return providers.AdaptReasoningEffortRequest(&adapted, compatReasoningEffort(req.Model, effort))
+	mapped, keep := compatReasoningEffortWithKeep(traits, effort, core.RequestCeilingsFromContext(ctx).ReasoningEffort)
+	if !keep {
+		return providers.DropAllChatReasoning(&adapted), nil
+	}
+	return providers.AdaptReasoningEffortRequest(&adapted, mapped)
 }
 
-// compatReasoningEffort clamps reasoning_effort the way the native path does.
-// Google's OpenAI-compatible endpoint forwards the value as a thinking level,
-// so "minimal" is HTTP 400 on the models without that level (Gemini 3 Pro,
-// 3.7 and 3.8 Flash, Gemini 4) and "none" cannot turn thinking off on any
-// Gemini 3 or 4 model. Gemini 2.5 keeps the value: there it is a budget and
-// "none" disables thinking. "xhigh" is HTTP 400 on every Gemini 3 and 4 model
-// but Gemini 4 Hydrogen, so it becomes "high" there. The "-latest" aliases
-// reject both values and are clamped like Gemini 3 and 4. Gemma is handled by the
-// caller: it has no level at all, so the effort is dropped before this runs.
+// compatReasoningEffort clamps reasoning_effort the way the native path does
+// according to ModelRuntimeTraits.
 func compatReasoningEffort(model, effort string) string {
-	if major, _, ok := geminiGeneration(model); ok && major < 3 || !ok && !isLatestAlias(model) {
+	mapped, keep := compatReasoningEffortWithKeep(core.CompileModelRuntimeTraits("gemini", model, nil), effort, "")
+	if !keep {
 		return effort
 	}
-	switch strings.ToLower(strings.TrimSpace(effort)) {
-	case "none", "minimal":
-		if supportsMinimalThinking(model) {
-			return "minimal"
-		}
-		return "low"
-	case "xhigh":
-		if !supportsXHighThinking(model) {
-			return "high"
-		}
+	return mapped
+}
+
+func compatReasoningEffortWithKeep(traits core.ModelRuntimeTraits, effort, ceiling string) (string, bool) {
+	trimmed := strings.TrimSpace(effort)
+	if traits.ThinkingMode == core.ThinkingOnDemand &&
+		(strings.EqualFold(trimmed, "none") || strings.EqualFold(trimmed, "off")) {
+		return "", false
 	}
-	return effort
+	if traits.ThinkingStyle != core.ThinkingStyleLevel && traits.AcceptedEfforts == 0 && traits.ThinkingMode != core.ThinkingAlwaysOn && strings.TrimSpace(ceiling) == "" {
+		return trimmed, true
+	}
+	return traits.ClampEffortWithinCeiling(trimmed, ceiling)
 }
 
 // withCompatThoughtSignatures gives the unsigned assistant function calls of a
@@ -136,7 +147,7 @@ func withPlaceholderSignature(fields core.UnknownJSONFields) core.UnknownJSONFie
 	return signed
 }
 
-func (p *Provider) openAICompatibleChatBody(req *core.ChatRequest) (any, error) {
+func (p *Provider) openAICompatibleChatBody(ctx context.Context, req *core.ChatRequest) (any, error) {
 	if p.backend == geminiBackendVertex {
 		if model := vertexOpenAIModelID(req.Model); strings.TrimSpace(model) != "" {
 			rewritten := *req
@@ -144,7 +155,7 @@ func (p *Provider) openAICompatibleChatBody(req *core.ChatRequest) (any, error) 
 			req = &rewritten
 		}
 	}
-	return adaptChatRequest(req)
+	return adaptChatRequestWithContext(ctx, req)
 }
 
 func (p *Provider) openAICompatibleEmbeddingBody(req *core.EmbeddingRequest) (any, error) {
@@ -171,7 +182,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 	if p.useNativeAPI {
 		return p.nativeChatCompletion(ctx, req)
 	}
-	body, err := p.openAICompatibleChatBody(req)
+	body, err := p.openAICompatibleChatBody(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +222,7 @@ func (p *Provider) prepareNativeRequest(ctx context.Context, req *core.ChatReque
 }
 
 func (p *Provider) nativeChatCompletion(ctx context.Context, req *core.ChatRequest) (*core.ChatResponse, error) {
-	body, err := convertChatRequestToGemini(req)
+	body, err := convertChatRequestToGeminiWithContext(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +255,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatReque
 		return p.nativeStreamChatCompletion(ctx, req)
 	}
 	streamReq := req.WithStreaming()
-	body, err := p.openAICompatibleChatBody(streamReq)
+	body, err := p.openAICompatibleChatBody(ctx, streamReq)
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +277,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatReque
 
 func (p *Provider) nativeStreamChatCompletion(ctx context.Context, req *core.ChatRequest) (io.ReadCloser, error) {
 	streamReq := req.WithStreaming()
-	body, err := convertChatRequestToGemini(streamReq)
+	body, err := convertChatRequestToGeminiWithContext(ctx, streamReq)
 	if err != nil {
 		return nil, err
 	}

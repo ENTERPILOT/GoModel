@@ -87,10 +87,10 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 
 func newProvider(endpoint endpointConfig, cfg providers.ProviderConfig, opts providers.ProviderOptions, client *http.Client) *Provider {
 	return &Provider{compatible: openai.NewCompatibleProvider(cfg.APIKey, opts, openai.CompatibleProviderConfig{
-		ProviderName:   providerName,
-		BaseURL:        endpoint.baseURL,
-		HTTPClient:     client,
-		RequestMutator: requestRouter(endpoint.mode),
+		ProviderName:          providerName,
+		BaseURL:               endpoint.baseURL,
+		HTTPClient:            client,
+		RequestMutatorContext: requestRouter(endpoint.mode),
 	})}
 }
 
@@ -140,14 +140,14 @@ func (p *Provider) Responses(ctx context.Context, req *core.ResponsesRequest) (*
 	if err := p.ready(); err != nil {
 		return nil, err
 	}
-	return p.compatible.Responses(ctx, req)
+	return p.compatible.Responses(ctx, openai.AdaptResponsesRequestWithContext(ctx, providerName, req))
 }
 
 func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesRequest) (io.ReadCloser, error) {
 	if err := p.ready(); err != nil {
 		return nil, err
 	}
-	return p.compatible.StreamResponses(ctx, req)
+	return p.compatible.StreamResponses(ctx, openai.AdaptResponsesRequestWithContext(ctx, providerName, req))
 }
 
 func (p *Provider) Embeddings(_ context.Context, _ *core.EmbeddingRequest) (*core.EmbeddingResponse, error) {

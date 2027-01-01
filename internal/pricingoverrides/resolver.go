@@ -36,10 +36,12 @@ func (s *Service) ResolvePricing(model, providerName string) *core.ModelPricing 
 		}
 	}
 
-	if rule, ok := s.snapshot().matchingOverride(providerName, model); ok {
-		return mergePricing(basePricing, rule.override.Pricing)
+	if snap := s.snapshot(); len(snap.order) > 0 {
+		if rule, ok := snap.matchingOverride(providerName, model); ok {
+			return mergePricing(basePricing, rule.override.Pricing)
+		}
 	}
-	return cloneBasePricing(basePricing)
+	return ensurePricingCurrency(basePricing)
 }
 
 // HasModelPricing reports whether pricing is declared for exactly this model:
@@ -65,7 +67,9 @@ func (s *Service) HasModelPricing(model, providerName string) bool {
 		(rawModel != model && s.base.ResolvePricing(rawModel, providerName) != nil)
 }
 
-func cloneBasePricing(base *core.ModelPricing) *core.ModelPricing {
+// ensurePricingCurrency returns a defensive copy of base with a populated
+// currency so callers cannot mutate shared catalog pricing structures.
+func ensurePricingCurrency(base *core.ModelPricing) *core.ModelPricing {
 	if base == nil {
 		return nil
 	}

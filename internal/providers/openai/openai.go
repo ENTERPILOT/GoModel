@@ -2,9 +2,9 @@
 package openai
 
 import (
+	"context"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/goccy/go-json"
 
@@ -41,11 +41,11 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 	baseURL := providers.ResolveBaseURL(cfg.BaseURL, defaultBaseURL)
 	return &Provider{
 		CompatibleProvider: NewCompatibleProvider(cfg.APIKey, opts, CompatibleProviderConfig{
-			ProviderName:        "openai",
-			BaseURL:             baseURL,
-			SetHeaders:          setHeaders,
-			AdaptChatRequest:    adaptChatRequest,
-			ForwardAllowedTools: true,
+			ProviderName:            "openai",
+			BaseURL:                 baseURL,
+			SetHeaders:              setHeaders,
+			AdaptChatRequestContext: adaptChatRequestWithContext,
+			ForwardAllowedTools:     true,
 		}),
 	}
 }
@@ -62,103 +62,45 @@ func setHeaders(req *http.Request, apiKey string) {
 	})
 }
 
-// isOSeriesModel reports whether the model is an OpenAI o-series model
-// (o1, o3, o4) that requires max_completion_tokens instead of max_tokens
-// and does not support the temperature parameter.
 func isOSeriesModel(model string) bool {
-	m := strings.ToLower(model)
-	// Match o1, o3, o4 families (e.g. o3-mini, o4-mini, o3, o1-preview).
-	// Non-reasoning models like gpt-4o start with "gpt-", not "o".
-	return len(m) >= 2 && m[0] == 'o' && m[1] >= '0' && m[1] <= '9'
+	return core.CompileModelRuntimeTraits("openai", model, nil).Family == "o-series"
 }
 
-// gptVersion parses the generation of an OpenAI GPT model name: gpt-5 is 5.0,
-// gpt-5.6-terra is 5.6, gpt-6.1-sol is 6.1. ok is false for names outside the
-// gpt-<major>[.<minor>][-<variant>] scheme, such as gpt-4o or gpt-5x.
-func gptVersion(model string) (major, minor int, ok bool) {
-	rest, found := strings.CutPrefix(strings.ToLower(strings.TrimSpace(model)), "gpt-")
-	if !found {
-		return 0, 0, false
-	}
-	if major, rest, ok = leadingInt(rest); !ok {
-		return 0, 0, false
-	}
-	if after, dotted := strings.CutPrefix(rest, "."); dotted {
-		if minor, rest, ok = leadingInt(after); !ok {
-			return 0, 0, false
-		}
-	}
-	if rest != "" && rest[0] != '-' {
-		return 0, 0, false
-	}
-	return major, minor, true
+func isReasoningChatTraits(traits core.ModelRuntimeTraits) bool {
+	return traits.Has(core.TraitUsesMaxCompletionTokens) || traits.Sampling == core.SamplingWhenReasoningOff
 }
 
-// leadingInt splits the decimal digits at the start of s from the remainder.
-func leadingInt(s string) (int, string, bool) {
-	end := 0
-	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
-		end++
-	}
-	n, err := strconv.Atoi(s[:end])
-	if err != nil {
-		return 0, s, false
-	}
-	return n, s[end:], true
-}
-
-// isGPT5PlusModel reports whether the model belongs to GPT-5 or a later
-// generation (gpt-5-mini, gpt-5.6-terra, gpt-6-sol, gpt-6.1-sol, …). Every
-// generation since GPT-5 follows the reasoning chat parameter rules, so a new
-// one is covered without a code change.
-func isGPT5PlusModel(model string) bool {
-	major, _, ok := gptVersion(model)
-	return ok && major >= 5
-}
-
-// isReasoningChatModel reports whether the model follows OpenAI's reasoning
-// chat parameter rules for max_completion_tokens and temperature handling.
 func isReasoningChatModel(model string) bool {
-	return isOSeriesModel(model) || isGPT5PlusModel(model)
+	return isReasoningChatTraits(core.CompileModelRuntimeTraits("openai", model, nil))
 }
 
-// restrictsChatTools reports whether OpenAI accepts function tools on Chat
-// Completions for the model only with reasoning_effort "none", which holds from
-// GPT-5.6 on.
-func restrictsChatTools(model string) bool {
-	major, minor, ok := gptVersion(model)
-	return ok && (major > 5 || (major == 5 && minor >= 6))
-}
-
-// rejectsNoReasoning reports whether the model refuses reasoning_effort
-// "none" (gpt-6-astra and gpt-6.1), so it can call tools only through
-// /v1/responses.
-func rejectsNoReasoning(model string) bool {
-	major, minor, ok := gptVersion(model)
-	if ok && major == 6 && minor == 1 {
-		return true
+// adaptChatBodyForTraits rewrites a ChatRequest body according to the target
+// model's independently configured SamplingPolicy and TraitUsesMaxCompletionTokens.
+func adaptChatBodyForTraits(traits core.ModelRuntimeTraits, req *core.ChatRequest) (any, error) {
+	dropSampling := false
+	dropTopPOnly := false
+	switch traits.Sampling {
+	case core.SamplingNone:
+		dropSampling = req.Temperature != nil || req.TopP != nil
+	case core.SamplingWhenReasoningOff:
+		eff := flatEffort(req)
+		reasoningInactive := reasoningOff(eff) || (eff == "" && traits.ThinkingMode == core.ThinkingOnDemand)
+		dropSampling = !reasoningInactive && (req.Temperature != nil || req.TopP != nil)
+	case core.SamplingExclusiveTempTopP:
+		dropTopPOnly = req.Temperature != nil && req.TopP != nil
 	}
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "gpt-6-astra")
-}
-
-// chatToolsRequireNoReasoning reports whether a tool request that sets no
-// effort must be sent with reasoning_effort "none" to stay on Chat Completions.
-func chatToolsRequireNoReasoning(model string) bool {
-	return restrictsChatTools(model) && !rejectsNoReasoning(model)
-}
-
-// adaptForReasoningChat rewrites a ChatRequest body for OpenAI reasoning chat
-// models, mapping max_tokens -> max_completion_tokens and dropping temperature
-// and top_p, which they reject unless reasoning is off (reasoning_effort
-// "none"), while preserving all unknown top-level JSON fields. It works on the typed
-// request directly so the body is marshaled only once, by the HTTP client.
-func adaptForReasoningChat(req *core.ChatRequest) (any, error) {
+	mapMaxTokens := traits.Has(core.TraitUsesMaxCompletionTokens) && req.MaxTokens != nil
+	if !dropSampling && !dropTopPOnly && !mapMaxTokens {
+		return req, nil
+	}
 	adapted := *req
-	if !reasoningOff(flatEffort(req)) {
+	if dropSampling {
 		adapted.Temperature = nil
 		adapted.TopP = nil
+	} else if dropTopPOnly {
+		adapted.TopP = nil
 	}
-	if req.MaxTokens != nil {
+	if mapMaxTokens {
 		adapted.MaxTokens = nil
 		extra, err := core.MergeUnknownJSONFields(req.ExtraFields, map[string]json.RawMessage{
 			"max_completion_tokens": json.RawMessage(strconv.Itoa(*req.MaxTokens)),
@@ -171,61 +113,57 @@ func adaptForReasoningChat(req *core.ChatRequest) (any, error) {
 	return &adapted, nil
 }
 
-// isNonReasoningChatModel reports whether the model belongs to an OpenAI
-// family that rejects reasoning_effort on Chat Completions (gpt-3.5, gpt-4*,
-// chatgpt-4o). Unknown models are not included: custom OpenAI-compatible
-// endpoints serve arbitrary names and may accept the field.
-func isNonReasoningChatModel(model string) bool {
-	m := strings.ToLower(strings.TrimSpace(model))
-	return strings.HasPrefix(m, "gpt-3.5") || strings.HasPrefix(m, "gpt-4") || strings.HasPrefix(m, "chatgpt-")
-}
-
-// maxStopSequences is the longest "stop" list OpenAI Chat Completions accepts;
-// a longer one is rejected with "array too long". Reasoning models, whose stop
-// sequences GoModel emulates (see takeStopSequences), never reach this limit.
+// maxStopSequences is the default longest "stop" list OpenAI Chat Completions
+// accepts when ModelRuntimeTraits specifies no override.
 const maxStopSequences = 4
 
-// adaptChatRequest fits the canonical chat request to OpenAI Chat Completions.
-// It truncates an over-long "stop" list (clients coming from the Messages API
-// may send more) and maps GoModel's nested reasoning shape (set by the Messages
-// API's thinking and by clients sending reasoning.effort) onto the flat
-// reasoning_effort field: OpenAI Chat Completions rejects "reasoning".
-// Models that cannot reason reject reasoning_effort too, so it is dropped.
-//
-// A tool request that asks for no reasoning effort gets reasoning_effort
-// "none" on models that reject function tools otherwise: their default effort
-// is not "none", so the request would fail as sent.
-func adaptChatRequest(req *core.ChatRequest) (*core.ChatRequest, error) {
+// adaptChatRequestWithContext fits the canonical chat request to OpenAI Chat
+// Completions using precomputed ModelRuntimeTraits: capping stop sequences,
+// inlining text data-URL files, injecting reasoning_effort "none" for tool
+// calls on models that require it, dropping reasoning fields on non-reasoning
+// models (both nested and flat), and clamping effort levels.
+func adaptChatRequestWithContext(ctx context.Context, req *core.ChatRequest) (*core.ChatRequest, error) {
 	if req == nil {
 		return req, nil
 	}
-	req, err := providers.CapStopSequences(req, maxStopSequences)
+	traits := core.ResolveModelTraits(ctx, "openai", req.Model)
+	maxStops := maxStopSequences
+	if traits.MaxStopSequences > 0 {
+		maxStops = int(traits.MaxStopSequences)
+	}
+	req, err := providers.CapStopSequences(req, maxStops)
 	if err != nil {
 		return nil, err
 	}
 	req = adaptInlineFiles(req)
-	effort := ""
-	if req.Reasoning != nil {
-		effort = strings.TrimSpace(req.Reasoning.Effort)
-	}
-	if effort == "" && len(req.Tools) > 0 && chatToolsRequireNoReasoning(req.Model) &&
+	explicitEffort := providers.RequestedChatEffort(req)
+	if explicitEffort == "" && len(req.Tools) > 0 &&
+		traits.Has(core.TraitChatToolsRequireNoReasoning) && traits.ThinkingMode != core.ThinkingAlwaysOn &&
 		!req.ExtraFields.HasAny("reasoning_effort") {
-		return providers.AdaptReasoningEffortRequest(req, "none")
+		offToken := "none"
+		if mapped, keep := supportedEffortWithKeep(traits, "none"); keep && reasoningOff(mapped) {
+			offToken = mapped
+		}
+		return providers.AdaptReasoningEffortRequest(req, offToken)
 	}
-	if req.Reasoning == nil {
-		return adaptFlatEffort(req)
+	effort := providers.EffectiveChatEffort(ctx, req, traits)
+	if effort == "" {
+		if req.Reasoning != nil {
+			return providers.DropAllChatReasoning(req), nil
+		}
+		return req, nil
 	}
-	if effort == "" || isNonReasoningChatModel(req.Model) {
-		return providers.DropReasoning(req), nil
+	mapped, keep := supportedEffortWithKeep(traits, effort)
+	if !keep {
+		return providers.DropAllChatReasoning(req), nil
 	}
-	return providers.AdaptReasoningEffortRequest(req, supportedEffort(req.Model, effort))
+	if req.Reasoning == nil && req.ExtraFields.Lookup("reasoning_effort") != nil && mapped == effort {
+		return req, nil
+	}
+	return providers.AdaptReasoningEffortRequest(req, mapped)
 }
 
-// chatRequestBody returns the appropriate request body for the model.
-// Reasoning models get parameter adaptation; others pass through as-is.
-func chatRequestBody(req *core.ChatRequest) (any, error) {
-	if isReasoningChatModel(req.Model) {
-		return adaptForReasoningChat(req)
-	}
-	return req, nil
+func chatRequestBodyWithContext(ctx context.Context, req *core.ChatRequest) (any, error) {
+	traits := core.ResolveModelTraits(ctx, "openai", req.Model)
+	return adaptChatBodyForTraits(traits, req)
 }

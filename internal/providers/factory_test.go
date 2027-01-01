@@ -208,14 +208,14 @@ func TestProviderFactory_Create_PassesResolvedProviderConfig(t *testing.T) {
 func TestProviderFactory_SetHooks(t *testing.T) {
 	factory := NewProviderFactory()
 	var (
-		startName, startType     string
-		attemptStartName         string
-		attemptStartType         string
-		attemptEndName           string
-		attemptEndType           string
-		endName, endType         string
-		chunkName, chunkType     string
-		closeName, closeType     string
+		startName, startType string
+		attemptStartName     string
+		attemptStartType     string
+		attemptEndName       string
+		attemptEndType       string
+		endName, endType     string
+		chunkName, chunkType string
+		closeName, closeType string
 	)
 
 	mockHooks := llmclient.Hooks{

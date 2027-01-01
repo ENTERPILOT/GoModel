@@ -22,16 +22,9 @@ import (
 const defaultBaseURL = "https://opencode.ai/zen/go/v1"
 
 // messagesModelsEnvVar names a comma-separated override list of model IDs that
-// must be routed to the Anthropic-native /messages endpoint.
+// must be routed to the Anthropic-native /messages endpoint. When unset, routing
+// is driven by model endpoint metadata ("/v1/messages" in models.json).
 const messagesModelsEnvVar = "OPENCODE_GO_MESSAGES_MODELS"
-
-// defaultMessagesModels lists the model IDs OpenCode Zen serves ONLY on its
-// Anthropic-native /messages endpoint — /chat/completions rejects them with
-// "not supported for format oa-compat". This is a temporary hardcoded set;
-// upstream does not yet expose per-model endpoint metadata, so the split is
-// maintained here and can be overridden with OPENCODE_GO_MESSAGES_MODELS until
-// metadata-driven routing replaces it.
-var defaultMessagesModels = []string{"qwen3.7-max"}
 
 // Registration provides factory registration for the OpenCode Go provider.
 // The "opencode_go" type derives OPENCODE_GO_API_KEY, OPENCODE_GO_BASE_URL, and
@@ -65,6 +58,7 @@ type Provider struct {
 	*openai.ChatCompatible
 	messages       messagesProvider
 	messagesModels map[string]struct{}
+	hasEnvOverride bool
 	// headers yields the session/client identification headers (session.go).
 	// Typed requests receive them through the ChatCompatible and Anthropic
 	// hooks; Passthrough merges them under the caller's opaque headers.
@@ -90,10 +84,12 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 	if native, ok := messages.(*anthropic.Provider); ok {
 		native.SetRequestHeaders(headers)
 	}
+	messagesModels, hasOverride := loadMessagesModels()
 	return &Provider{
 		ChatCompatible: chat,
 		messages:       messages,
-		messagesModels: loadMessagesModels(),
+		messagesModels: messagesModels,
+		hasEnvOverride: hasOverride,
 		headers:        headers,
 		defaultEffort:  defaultEffort,
 	}
@@ -107,43 +103,60 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 // ResponsesViaChat as well.
 func compatibleConfig(baseURL string, headers func(context.Context) http.Header, defaultEffort string) openai.CompatibleProviderConfig {
 	return openai.CompatibleProviderConfig{
-		ProviderName:       "opencode_go",
-		BaseURL:            baseURL,
-		AdaptChatRequest:   chatRequestAdapter(defaultEffort, deepseek.LoadJSONSchemaMode()),
-		ChatRequestHeaders: chatRequestHeaders(headers),
+		ProviderName:            "opencode_go",
+		BaseURL:                 baseURL,
+		AdaptChatRequestContext: chatRequestAdapter(defaultEffort, deepseek.LoadJSONSchemaMode()),
+		ChatRequestHeaders:      chatRequestHeaders(headers),
 	}
 }
 
-// loadMessagesModels returns the set of model IDs routed to /messages, using the
-// OPENCODE_GO_MESSAGES_MODELS override when present.
-func loadMessagesModels() map[string]struct{} {
-	ids := defaultMessagesModels
-	if override := strings.TrimSpace(os.Getenv(messagesModelsEnvVar)); override != "" {
-		ids = strings.Split(override, ",")
+// loadMessagesModels returns the explicit OPENCODE_GO_MESSAGES_MODELS override
+// set when configured; otherwise per-model endpoint metadata decides.
+func loadMessagesModels() (map[string]struct{}, bool) {
+	override := strings.TrimSpace(os.Getenv(messagesModelsEnvVar))
+	if override == "" {
+		return nil, false
 	}
+	ids := strings.Split(override, ",")
 	set := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
 		if id = strings.TrimSpace(id); id != "" {
 			set[id] = struct{}{}
 		}
 	}
-	return set
+	return set, len(set) > 0
 }
 
 // usesMessages reports whether a model must be served through the Anthropic
-// /messages endpoint. It matches on the bare model ID, tolerating an
-// "opencode_go/" provider prefix.
+// /messages endpoint.
 func (p *Provider) usesMessages(model string) bool {
-	if i := strings.LastIndex(model, "/"); i >= 0 {
-		model = model[i+1:]
+	return p.usesMessagesWithContext(context.Background(), model)
+}
+
+func (p *Provider) usesMessagesWithContext(ctx context.Context, model string) bool {
+	bare := model
+	if i := strings.LastIndex(bare, "/"); i >= 0 {
+		bare = bare[i+1:]
 	}
-	_, ok := p.messagesModels[model]
-	return ok
+	if p.hasEnvOverride {
+		_, ok := p.messagesModels[model]
+		if !ok {
+			_, ok = p.messagesModels[bare]
+		}
+		return ok
+	}
+	return core.ResolveModelTraits(ctx, "opencode_go", model).Has(core.TraitSupportsMessagesEndpoint)
 }
 
 // ExtraContentVendor keeps Anthropic replay state only for /messages models.
 func (p *Provider) ExtraContentVendor(model string) string {
-	if p.usesMessages(model) {
+	return p.ExtraContentVendorWithContext(context.Background(), model)
+}
+
+// ExtraContentVendorWithContext keeps Anthropic replay state using the exact
+// same /messages routing decision (including OPENCODE_GO_MESSAGES_MODELS).
+func (p *Provider) ExtraContentVendorWithContext(ctx context.Context, model string) string {
+	if p.usesMessagesWithContext(ctx, model) {
 		return core.ExtraContentVendorAnthropic
 	}
 	return ""
@@ -152,7 +165,7 @@ func (p *Provider) ExtraContentVendor(model string) string {
 // ChatCompletion routes Anthropic-only models to /messages and everything else
 // to /chat/completions.
 func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*core.ChatResponse, error) {
-	if req != nil && p.usesMessages(req.Model) {
+	if req != nil && p.usesMessagesWithContext(ctx, req.Model) {
 		return p.messages.ChatCompletion(ctx, req)
 	}
 	return p.ChatCompatible.ChatCompletion(ctx, withinEffortCeiling(ctx, req, p.defaultEffort))
@@ -160,7 +173,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *core.ChatRequest) (*
 
 // StreamChatCompletion mirrors ChatCompletion's per-model endpoint routing.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *core.ChatRequest) (io.ReadCloser, error) {
-	if req != nil && p.usesMessages(req.Model) {
+	if req != nil && p.usesMessagesWithContext(ctx, req.Model) {
 		return p.messages.StreamChatCompletion(ctx, req)
 	}
 	return p.ChatCompatible.StreamChatCompletion(ctx, withinEffortCeiling(ctx, req, p.defaultEffort))

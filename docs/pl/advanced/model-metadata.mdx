@@ -24,7 +24,8 @@ flowchart LR
    Najwyższa warstwa, ale tylko dla pól cennika; nieustawione typy cen nadal są dziedziczone.
    Zobacz [Śledzenie kosztów](/pl/features/cost-tracking).
 2. **Metadane w `config.yaml`** – wpisy `providers.<name>.models` mogą dołączać
-   `metadata` (`pricing`, `context_window`, `modes`, `capabilities`, …). Zadeklarowane
+   `metadata` (`pricing`, `context_window`, `modes`, `capabilities`, `owned_by`,
+   `endpoints`, `behavior`, …). Zadeklarowane
    pola wygrywają pole po polu ze wszystkim poniżej; pominięte pola są dziedziczone. To
    furtka dla modeli lokalnych: zadeklarowanie `modes: [embedding]` wyznacza też
    kategorię modelu.
@@ -83,6 +84,12 @@ dane zwraca
 - **Okno kontekstu i możliwości** są publikowane w `GET /v1/models` (oraz
   w `GET /v1/models/{model}` dla pojedynczego modelu) dla klientów, które wybierają modele
   dynamicznie.
+- **Zachowanie w czasie wykonania, endpointy i właściciel** (`behavior`,
+  `endpoints`, `owned_by`) sterują adaptacją requestów i wyborem endpointów –
+  trybem i stylem thinking, akceptowanymi poziomami reasoning effort, zasadami
+  samplingu i sekwencji stop, mapowaniem `max_completion_tokens` oraz wyborem
+  `/v1/responses` lub `/v1/messages` – i mogą być nadpisywane per model w
+  `config.yaml`.
 
 ## Zachowanie offline
 

@@ -86,8 +86,18 @@ func (s *translatedInferenceService) dispatchMessagesNative(c *echo.Context, req
 	if err != nil {
 		return handleError(c, invalidRequestBodyError(c, err))
 	}
-	ceilings := nativeMessagesCeilings(workflow, s.inference().RequestOverrides(c.Request().Context(), workflow).Ceilings)
-	body, err = messagesBodyWithinCeilings(body, decoded, ceilings, modelAlwaysThinks(workflow))
+	reqCtx := c.Request().Context()
+	if workflow != nil && workflow.Resolution != nil {
+		if resolver, ok := s.provider.(interface {
+			ResolveModelRuntime(core.ModelSelector) (*core.ModelMetadata, core.ModelRuntimeTraits, bool)
+		}); ok {
+			if meta, traits, found := resolver.ResolveModelRuntime(workflow.Resolution.ResolvedSelector); found {
+				reqCtx = core.WithModelRuntimeFor(reqCtx, anthropicProviderType, workflow.Resolution.ResolvedSelector.Model, meta, traits)
+			}
+		}
+	}
+	ceilings := nativeMessagesCeilings(reqCtx, workflow, s.inference().RequestOverrides(reqCtx, workflow).Ceilings)
+	body, err = messagesBodyWithinCeilingsForModel(body, decoded, ceilings, nativeMessagesCeilingOptions(reqCtx, workflow, ceilings))
 	if err != nil {
 		return handleError(c, err)
 	}

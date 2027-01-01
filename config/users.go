@@ -33,6 +33,12 @@ type UserConfig struct {
 	// minimum. Empty (the default) sets no cap.
 	MaxReasoningEffort string `yaml:"max_reasoning_effort,omitempty" json:"max_reasoning_effort,omitempty"`
 
+	// CapDefaultReasoningEffort enforces MaxReasoningEffort even when the
+	// client omits any reasoning parameter on models that think by default.
+	// False (the default) leaves omitted reasoning untouched so models run on
+	// their upstream default effort unless the client asks for more.
+	CapDefaultReasoningEffort bool `yaml:"cap_default_reasoning_effort,omitempty" json:"cap_default_reasoning_effort,omitempty"`
+
 	// MaxOutputTokens caps the output token limit of requests under Path. A
 	// higher request is lowered to it and a request without a limit gets it;
 	// the lowest cap up to the root applies. Zero (the default) sets no cap.

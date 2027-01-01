@@ -2,7 +2,7 @@ package deepseek
 
 import (
 	"bytes"
-	"encoding/base64"
+	"context"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -47,25 +47,41 @@ func LoadJSONSchemaMode() JSONSchemaMode {
 // IsModel reports whether a model ID names a DeepSeek model, tolerating a
 // vendor or provider prefix such as "deepseek/" or "opencode_go/".
 func IsModel(model string) bool {
-	if i := strings.LastIndex(model, "/"); i >= 0 {
-		model = model[i+1:]
-	}
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "deepseek")
+	return IsModelWithContext(context.Background(), "", model)
+}
+
+// IsModelWithContext reports whether a model belongs to the DeepSeek family
+// using resolved ModelRuntimeTraits (with ID fallback when metadata is absent).
+func IsModelWithContext(ctx context.Context, providerType, model string) bool {
+	traits := core.ResolveModelTraits(ctx, providerType, model)
+	return traits.Family == "deepseek" || traits.OwnedBy == "deepseek"
 }
 
 // AdaptCompatibility applies DeepSeek's request requirements that do not
 // depend on the serving provider's reasoning-effort dialect. Providers that
-// route to DeepSeek models (deepseek, opencode_go) call it from their chat
-// request hook, which runs after virtual-model routing has resolved the target.
+// route to DeepSeek models (deepseek, opencode_go, commandcode) call it from
+// their chat request hook, which runs after virtual-model routing has resolved
+// the target.
 func AdaptCompatibility(req *core.ChatRequest, providerName string, mode JSONSchemaMode) (*core.ChatRequest, error) {
+	return AdaptCompatibilityWithContext(context.Background(), req, providerName, mode)
+}
+
+// AdaptCompatibilityWithContext applies DeepSeek adaptations gated on model
+// capabilities: tool-turn reasoning_content padding for DeepSeek models, file
+// part adaptation when pdf_input is unsupported, and json_schema downgrade when
+// structured_output is unsupported.
+func AdaptCompatibilityWithContext(ctx context.Context, req *core.ChatRequest, providerName string, mode JSONSchemaMode) (*core.ChatRequest, error) {
 	if req == nil {
 		return req, nil
 	}
+	traits := core.ResolveModelTraits(ctx, providerName, req.Model)
 	adapted, err := padMissingReasoningContent(req)
 	if err != nil {
 		return nil, err
 	}
-	adapted = adaptFileParts(adapted, providerName)
+	if !traits.Has(core.TraitSupportsPDFInput) {
+		adapted = adaptFileParts(adapted, providerName)
+	}
 	return adaptJSONSchemaResponseFormat(adapted, providerName, mode)
 }
 
@@ -213,7 +229,7 @@ func isSupportedImageURL(rawURL string) bool {
 // text is all DeepSeek would have read from the file, so it is sent as text
 // rather than dropped.
 func textFileContent(file *core.FileContent) (string, bool) {
-	text, ok := inlineText(file.FileData)
+	text, ok := core.DecodeInlineTextDataURL(file.FileData)
 	if !ok {
 		return "", false
 	}
@@ -221,19 +237,6 @@ func textFileContent(file *core.FileContent) (string, bool) {
 		return name + "\n\n" + text, true
 	}
 	return text, true
-}
-
-// inlineText decodes a base64 data URL with a text/* media type.
-func inlineText(fileData string) (string, bool) {
-	header, data, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(fileData), "data:"), ",")
-	if !ok || !strings.HasPrefix(strings.ToLower(header), "text/") || !strings.HasSuffix(strings.ToLower(header), ";base64") {
-		return "", false
-	}
-	decoded, err := base64.StdEncoding.DecodeString(data)
-	if err != nil {
-		return "", false
-	}
-	return string(decoded), true
 }
 
 // inlineFilePlaceholderText heads the placeholder with the file's name when

@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"fmt"
 	"log/slog"
@@ -21,6 +22,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/providers"
 )
 
 type geminiGenerateContentRequest struct {
@@ -245,6 +247,10 @@ type geminiUsageMetadata struct {
 }
 
 func convertChatRequestToGemini(req *core.ChatRequest) (*geminiGenerateContentRequest, error) {
+	return convertChatRequestToGeminiWithContext(context.Background(), req)
+}
+
+func convertChatRequestToGeminiWithContext(ctx context.Context, req *core.ChatRequest) (*geminiGenerateContentRequest, error) {
 	if req == nil {
 		return nil, core.NewInvalidRequestError("chat request is required", nil)
 	}
@@ -308,7 +314,7 @@ func convertChatRequestToGemini(req *core.ChatRequest) (*geminiGenerateContentRe
 	if err != nil {
 		return nil, err
 	}
-	out.GenerationConfig = geminiGenerationConfig(req)
+	out.GenerationConfig = geminiGenerationConfigWithContext(ctx, req)
 	out.SafetySettings = geminiSafetySettings(req)
 	out.CachedContent = geminiCachedContent(req)
 	return out, nil
@@ -850,6 +856,11 @@ func hasStrictTool(tools []map[string]any) bool {
 }
 
 func geminiGenerationConfig(req *core.ChatRequest) map[string]any {
+	return geminiGenerationConfigWithContext(context.Background(), req)
+}
+
+func geminiGenerationConfigWithContext(ctx context.Context, req *core.ChatRequest) map[string]any {
+	traits := core.ResolveModelTraits(ctx, "gemini", req.Model)
 	cfg := make(map[string]any)
 	if req.MaxTokens != nil {
 		cfg["maxOutputTokens"] = *req.MaxTokens
@@ -859,14 +870,37 @@ func geminiGenerationConfig(req *core.ChatRequest) map[string]any {
 			cfg["maxOutputTokens"] = maxTokens
 		}
 	}
-	if !dropsSamplingParameters(req.Model) {
+	effectiveEffort := providers.EffectiveChatEffort(ctx, req, traits)
+	effortCeiling := core.RequestCeilingsFromContext(ctx).ReasoningEffort
+	var effortThinkingCfg map[string]any
+	if effectiveEffort != "" {
+		effortThinkingCfg = thinkingConfigForTraits(traits, effectiveEffort, effortCeiling)
+	}
+	allowSampling := traits.Sampling != core.SamplingNone
+	if traits.Sampling == core.SamplingWhenReasoningOff {
+		if len(effortThinkingCfg) > 0 {
+			if budget, ok := effortThinkingCfg["thinkingBudget"].(int); ok {
+				allowSampling = budget == 0
+			} else if level, ok := effortThinkingCfg["thinkingLevel"].(string); ok {
+				allowSampling = strings.EqualFold(level, "none") || strings.EqualFold(level, "off")
+			} else {
+				allowSampling = false
+			}
+		} else {
+			allowSampling = traits.ThinkingMode == core.ThinkingOnDemand || traits.ThinkingMode == core.ThinkingUnsupported
+		}
+	}
+	if allowSampling {
 		if req.Temperature != nil {
 			cfg["temperature"] = *req.Temperature
 		}
 		if req.TopP != nil {
 			cfg["topP"] = *req.TopP
-		} else {
+		} else if traits.Sampling != core.SamplingExclusiveTempTopP || req.Temperature == nil {
 			copyJSONNumber(req.ExtraFields.Lookup("top_p"), cfg, "topP")
+		}
+		if traits.Sampling == core.SamplingExclusiveTempTopP && req.Temperature != nil {
+			delete(cfg, "topP")
 		}
 		copyJSONNumber(req.ExtraFields.Lookup("top_k"), cfg, "topK")
 		copyJSONNumber(req.ExtraFields.Lookup("candidate_count"), cfg, "candidateCount")
@@ -877,11 +911,17 @@ func geminiGenerationConfig(req *core.ChatRequest) map[string]any {
 	// models) answers HTTP 400 "Penalty is not enabled for this model", and
 	// Google's Gemini 4 migration guide lists both among the parameters to
 	// remove because they error.
-	copyStopSequences(req.Model, req.ExtraFields.Lookup("stop"), cfg)
+	maxStops := maxStopSequences
+	if traits.MaxStopSequences > 0 {
+		maxStops = min(int(traits.MaxStopSequences), maxStopSequences)
+	}
+	if traits.StopSequences != core.StopSequencesUnsupported {
+		copyStopSequencesWithLimit(req.Model, req.ExtraFields.Lookup("stop"), cfg, maxStops)
+	}
 	copyResponseFormat(req.ExtraFields.Lookup("response_format"), cfg)
 	copyGoogleThinkingConfig(req.ExtraFields.Lookup("extra_body"), cfg)
-	if effort := nativeReasoningEffort(req); effort != "" {
-		addEffortThinkingConfig(cfg, req.Model, effort)
+	if len(effortThinkingCfg) > 0 {
+		mergeEffortThinkingConfig(cfg, effortThinkingCfg)
 	}
 	if len(cfg) == 0 {
 		return nil
@@ -889,31 +929,11 @@ func geminiGenerationConfig(req *core.ChatRequest) map[string]any {
 	return cfg
 }
 
-// nativeReasoningEffort returns the requested reasoning effort: the
-// reasoning.effort object, or else the flat Chat Completions reasoning_effort
-// string that rides in ExtraFields.
-func nativeReasoningEffort(req *core.ChatRequest) string {
-	if req.Reasoning != nil {
-		if effort := strings.TrimSpace(req.Reasoning.Effort); effort != "" {
-			return effort
-		}
-	}
-	var effort string
-	if raw := req.ExtraFields.Lookup("reasoning_effort"); len(raw) > 0 && json.Unmarshal(raw, &effort) == nil {
-		return strings.TrimSpace(effort)
-	}
-	return ""
-}
-
 // dropsSamplingParameters reports whether temperature, topP, topK and
-// candidateCount are left out of the generation config. Google's Gemini 3
-// migration guides say to remove the sampling parameters from every request
-// ("Gemini 3's reasoning capabilities are optimized for the default settings")
-// and list candidate_count as unsupported on Gemini 3.x, so they are dropped
-// for Gemini 3 and later while Gemini 2.5 keeps honoring them.
+// candidateCount are left out of the generation config according to
+// ModelRuntimeTraits.
 func dropsSamplingParameters(model string) bool {
-	major, _, ok := geminiGeneration(model)
-	return ok && major >= 3
+	return core.CompileModelRuntimeTraits("gemini", model, nil).Sampling == core.SamplingNone
 }
 
 // geminiGeneration parses the "<major>[.<minor>]" generation that follows the
@@ -988,7 +1008,7 @@ func copyGeminiSeed(raw json.RawMessage, cfg map[string]any) {
 // client list is truncated rather than failed upstream.
 const maxStopSequences = 5
 
-func copyStopSequences(model string, raw json.RawMessage, cfg map[string]any) {
+func copyStopSequencesWithLimit(model string, raw json.RawMessage, cfg map[string]any, limit int) {
 	if len(raw) == 0 {
 		return
 	}
@@ -999,13 +1019,13 @@ func copyStopSequences(model string, raw json.RawMessage, cfg map[string]any) {
 	}
 	var many []string
 	if err := json.Unmarshal(raw, &many); err == nil && len(many) > 0 {
-		if len(many) > maxStopSequences {
+		if limit > 0 && len(many) > limit {
 			// Same message as providers.CapStopSequences, which caps the
 			// OpenAI-compatible mode: the dropped stops stay visible to
 			// operators, without logging the sequences themselves.
 			slog.Warn("truncated stop sequences to the provider limit",
-				"model", model, "limit", maxStopSequences, "requested", len(many))
-			many = many[:maxStopSequences]
+				"model", model, "limit", limit, "requested", len(many))
+			many = many[:limit]
 		}
 		cfg["stopSequences"] = many
 	}
@@ -1066,11 +1086,10 @@ func copyGoogleThinkingConfig(raw json.RawMessage, cfg map[string]any) {
 	}
 }
 
-// addEffortThinkingConfig maps effort onto cfg's thinkingConfig. A thinking
-// budget or level the client set in extra_body wins; other client members,
-// such as includeThoughts, are kept next to the effort's.
-func addEffortThinkingConfig(cfg map[string]any, model, effort string) {
-	thinkingConfig := thinkingConfigForEffort(model, effort)
+// mergeEffortThinkingConfig maps thinkingConfig onto cfg's thinkingConfig. A
+// thinking budget or level the client set in extra_body wins; other client
+// members, such as includeThoughts, are kept next to the effort's.
+func mergeEffortThinkingConfig(cfg map[string]any, thinkingConfig map[string]any) {
 	if len(thinkingConfig) == 0 {
 		return
 	}
@@ -1104,109 +1123,48 @@ func normalizeSnakeMapKeys(src map[string]any) map[string]any {
 }
 
 func thinkingConfigForEffort(model, effort string) map[string]any {
-	if isGemmaModel(model) {
+	return thinkingConfigForTraits(core.CompileModelRuntimeTraits("gemini", model, nil), effort, "")
+}
+
+func thinkingConfigForTraits(traits core.ModelRuntimeTraits, effort, ceiling string) map[string]any {
+	if traits.ThinkingMode == core.ThinkingUnsupported {
 		return nil
 	}
 	effort = strings.ToLower(strings.TrimSpace(effort))
-	if strings.Contains(strings.ToLower(model), "gemini-2.5") {
+	if traits.ThinkingStyle == core.ThinkingStyleBudget {
+		if traits.AcceptedEfforts != 0 && core.EffortRankIndex(effort) >= 0 && effort != "none" && effort != "off" {
+			mapped, keep := traits.ClampEffortWithinCeiling(effort, ceiling)
+			if !keep {
+				return nil
+			}
+			effort = mapped
+		}
+		if effort == "none" || effort == "off" {
+			switch traits.ThinkingMode {
+			case core.ThinkingOnDemand:
+				return nil
+			case core.ThinkingAlwaysOn:
+				return map[string]any{"thinkingBudget": int(max(traits.MinThinkingBudget, 128))}
+			default:
+				return map[string]any{"thinkingBudget": 0}
+			}
+		}
 		switch effort {
-		case "none":
-			return map[string]any{"thinkingBudget": 0}
 		case "minimal", "low":
 			return map[string]any{"thinkingBudget": 1024}
 		case "medium":
 			return map[string]any{"thinkingBudget": 8192}
-		case "high", "xhigh":
+		case "high", "xhigh", "max":
 			return map[string]any{"thinkingBudget": 24576}
 		default:
 			return nil
 		}
 	}
-	switch effort {
-	case "none", "minimal":
-		if supportsMinimalThinking(model) {
-			effort = "minimal"
-		} else {
-			effort = "low"
-		}
-	case "xhigh":
-		if !supportsXHighThinking(model) {
-			effort = "high"
-		}
+	mapped, keep := traits.ClampEffortWithinCeiling(effort, ceiling)
+	if !keep {
+		return nil
 	}
-	return map[string]any{"thinkingLevel": effort}
-}
-
-// isGemmaModel reports whether model is one of the Gemma open models Google
-// serves on the Gemini API. Gemma has no thinking knob: generateContent
-// answers HTTP 400 "Thinking level is not supported for this model" to any
-// thinkingLevel or thinkingBudget, so a requested reasoning effort is dropped
-// rather than translated.
-func isGemmaModel(model string) bool {
-	model = strings.ToLower(strings.TrimSpace(model))
-	if idx := strings.LastIndex(model, "/"); idx >= 0 {
-		model = model[idx+1:]
-	}
-	return strings.HasPrefix(model, "gemma-")
-}
-
-// supportsMinimalThinking reports whether the model accepts the "minimal"
-// thinkingLevel. Gemini 3 Pro models never had it, Gemini 3.7 and 3.8 Flash
-// dropped it, and Gemini 4 (Argon, and its successors per Google's Gemini 4
-// guide) accepts only low, medium and high; Google answers HTTP 400 for those,
-// so the lowest accepted level ("low") is sent instead. Thinking cannot be
-// turned off on Gemini 3 or 4, so "none" is clamped the same way. A Gemini 3
-// family matches only as a whole dash-delimited prefix of the model ID (after
-// any "publisher/" prefix), so "gemini-3.8-flash-cyber" matches while
-// "gemini-3.8-pro-preview" or "gemini-3.70-flash" do not.
-func supportsMinimalThinking(model string) bool {
-	if major, _, ok := geminiGeneration(model); ok && major >= 4 {
-		return false
-	}
-	if isLatestAlias(model) {
-		return false
-	}
-	model = strings.ToLower(strings.TrimSpace(model))
-	if idx := strings.LastIndex(model, "/"); idx >= 0 {
-		model = model[idx+1:]
-	}
-	for _, family := range [...]string{"gemini-3-pro", "gemini-3.1-pro", "gemini-3.7-flash", "gemini-3.8-flash"} {
-		if rest, ok := strings.CutPrefix(model, family); ok && (rest == "" || rest[0] == '-') {
-			return false
-		}
-	}
-	return true
-}
-
-// isLatestAlias reports whether model is one of Google's moving aliases such
-// as "gemini-pro-latest" or "gemini-flash-latest". They carry no generation to
-// read a thinking-level set from and point at whatever is current, so they get
-// the levels every thinking-level model accepts: both aliases answer HTTP 400
-// to "minimal" and "xhigh" (verified November 2026).
-func isLatestAlias(model string) bool {
-	model = strings.ToLower(strings.TrimSpace(model))
-	if idx := strings.LastIndex(model, "/"); idx >= 0 {
-		model = model[idx+1:]
-	}
-	return strings.HasPrefix(model, "gemini-") && strings.HasSuffix(model, "-latest")
-}
-
-// supportsXHighThinking reports whether the model accepts the "xhigh"
-// thinkingLevel. Only Gemini 4 Hydrogen does: Gemini 4 Argon and Carbon, the
-// Gemini 3 Pro and Flash models and gemini-pro-latest answer HTTP 400
-// "Thinking level XHIGH is not supported for this model" (verified November
-// 2026), so "high" is sent instead. A model not known to accept it is clamped
-// too, because every thinking-level model accepts "high". The family matches
-// only as a whole dash-delimited prefix of the model ID (after any
-// "publisher/" prefix), so "gemini-4-hydrogen-preview" matches while
-// "gemini-4-hydrogenx" does not.
-func supportsXHighThinking(model string) bool {
-	model = strings.ToLower(strings.TrimSpace(model))
-	if idx := strings.LastIndex(model, "/"); idx >= 0 {
-		model = model[idx+1:]
-	}
-	rest, ok := strings.CutPrefix(model, "gemini-4-hydrogen")
-	return ok && (rest == "" || rest[0] == '-')
+	return map[string]any{"thinkingLevel": mapped}
 }
 
 func geminiSafetySettings(req *core.ChatRequest) []map[string]any {

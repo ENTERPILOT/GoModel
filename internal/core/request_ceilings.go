@@ -12,6 +12,9 @@ type RequestCeilings struct {
 	// ReasoningEffort is the highest level of the gateway's effort scale
 	// (none, minimal, low, medium, high, xhigh, max) allowed.
 	ReasoningEffort string
+	// CapDefaultReasoningEffort, when true, caps default-on / always-on models'
+	// implicit default reasoning effort when the client omits reasoning.
+	CapDefaultReasoningEffort bool
 	// OutputTokens is the highest output token limit allowed.
 	OutputTokens int
 }

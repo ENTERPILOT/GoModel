@@ -80,6 +80,13 @@ func (r *Router) resolvePassthroughProvider(providerType string) (core.Passthrou
 	})
 }
 
+func routeContext(ctx context.Context, route resolvedRoute) context.Context {
+	if route.info != nil {
+		return core.WithModelRuntimeFor(ctx, route.providerType, route.selector.Model, route.info.Model.Metadata, route.info.Traits)
+	}
+	return core.WithModelRuntimeFor(ctx, route.providerType, route.selector.Model, nil, core.CompileModelRuntimeTraits(route.providerType, route.selector.Model, nil))
+}
+
 func routeResolvedModelCall[Req any, Resp any](
 	r *Router,
 	ctx context.Context,
@@ -94,6 +101,7 @@ func routeResolvedModelCall[Req any, Resp any](
 		return zero, "", err
 	}
 
+	ctx = routeContext(ctx, route)
 	resp, err := call(ctx, route.provider, buildForward(route))
 	r.observeEmptyResponse(ctx, route, resp, err)
 	return resp, route.providerType, err
