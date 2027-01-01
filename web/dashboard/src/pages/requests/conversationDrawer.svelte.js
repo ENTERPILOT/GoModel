@@ -7,6 +7,7 @@ import { auth } from "$lib/stores/auth.svelte.js";
 import * as m from "$lib/paraglide/messages.js";
 import { untrack } from "svelte";
 import { liveLogs } from "./liveLogs.svelte.js";
+import { conversationCanFollowScroll, conversationPinnedAfterScroll } from "./conversation-panel.js";
 import {
   requestLogRecordChangesAfter,
   requestLogRecordKey,
@@ -68,7 +69,16 @@ class ConversationDrawerStore {
 
   conversationDialogEl = $state(null);
   conversationCloseBtnEl = $state(null);
-  conversationThreadEl = $state(null);
+  // An imperative DOM ref, not render state: outgoing fullscreen transitions
+  // can tear down in an older render batch after the new node has mounted.
+  conversationContentEl = null;
+  conversationScrollEpoch = 0;
+  conversationPinned = true;
+  conversationLastScrollTop = null;
+
+  get conversationThreadEl() {
+    return this.conversationContentEl?.querySelector(".conversation-thread") ?? null;
+  }
 
   // The record cache is replaced on every live event of every request. The
   // list keeps its identity while this conversation's own records are
@@ -176,6 +186,9 @@ class ConversationDrawerStore {
     }
 
     const requestToken = ++this.conversationRequestToken;
+    this.conversationScrollEpoch++;
+    this.conversationPinned = true;
+    this.conversationLastScrollTop = null;
     this.conversationOpen = true;
     this.conversationError = "";
     this.conversationAnchorID = entry.id;
@@ -204,6 +217,7 @@ class ConversationDrawerStore {
       this.conversationLoading = false;
       this._addConversationRecord(
         liveLogs.upsertRequestLogRecord(entry, "conversation.live"),
+        true,
       );
       return;
     }
@@ -326,7 +340,7 @@ class ConversationDrawerStore {
       this.conversationFollowLatest = true;
     }
 
-    this._addConversationRecord(entry);
+    this._addConversationRecord(entry, match.submittedChild);
     const state = String(eventType || entry._live_state || "").trim();
     // A sibling flush says nothing about whether the mutable selected anchor
     // is queryable. Hydrate only when that anchor itself is persisted.
@@ -337,7 +351,7 @@ class ConversationDrawerStore {
     }
   }
 
-  _addConversationRecord(entry) {
+  _addConversationRecord(entry, forceScroll = false) {
     const id = requestLogRecordKey(entry);
     if (id && !this.conversationEntryIDs.includes(id)) {
       this._setConversationEntryIDs([...this.conversationEntryIDs, id]);
@@ -346,7 +360,7 @@ class ConversationDrawerStore {
       this.conversationSessionID = String(entry.session_id).trim();
     }
     this._applyConversationView();
-    if (this.conversationFollowLatest) this._scheduleLatestScroll();
+    if (this.conversationFollowLatest) this._scheduleLatestScroll(forceScroll);
   }
 
   // conversationLiveWaiting reports whether the open live conversation is
@@ -368,6 +382,7 @@ class ConversationDrawerStore {
   closeConversation() {
     if (this.followUpAbort) this.followUpAbort.abort();
     this.conversationOpen = false;
+    this.conversationScrollEpoch++;
     this.conversationRequestToken++;
     this.conversationSessionID = "";
     this._setConversationEntryIDs([]);
@@ -426,7 +441,7 @@ class ConversationDrawerStore {
       if (anchor && anchor.session_id) this.conversationSessionID = String(anchor.session_id).trim();
       this.conversationTruncated = !!payload.truncated;
       this._applyConversationView();
-      if (this.conversationFollowLatest) this._scheduleLatestScroll();
+      if (this.conversationFollowLatest) this._scheduleLatestScroll(scrollToAnchor);
       else if (scrollToAnchor) this._scheduleAnchorScroll();
     } catch (e) {
       if (requestToken !== this.conversationRequestToken) return;
@@ -549,7 +564,7 @@ class ConversationDrawerStore {
           if (child.session_id) this.conversationSessionID = String(child.session_id).trim();
           this._applyConversationView();
           this.conversationFollowLatest = true;
-          this._scheduleLatestScroll();
+          this._scheduleLatestScroll(true);
           return;
         }
       }
@@ -572,13 +587,36 @@ class ConversationDrawerStore {
     });
   }
 
-  _scheduleLatestScroll() {
+  noteConversationScroll(content, force = false) {
+    if (!content || content !== this.conversationContentEl) return;
+    const target = this.conversationThreadEl?.lastElementChild;
+    // The last message, rather than the status/spacing below it, is what
+    // _scheduleLatestScroll brings into view. A very short viewport can be
+    // entirely within the trailing status at the bottom; that still follows.
+    const latestVisible = !target ||
+      target.getBoundingClientRect().bottom <= content.getBoundingClientRect().bottom + 2;
+    this.conversationPinned = conversationPinnedAfterScroll(
+      this.conversationPinned, this.conversationLastScrollTop, content.scrollTop,
+      latestVisible, force,
+    );
+    this.conversationLastScrollTop = content.scrollTop;
+  }
+
+  _scheduleLatestScroll(forceScroll = false) {
+    const epoch = this.conversationScrollEpoch;
     requestAnimationFrame(() => {
-      const thread = this.conversationThreadEl;
-      if (!thread) return;
-      const target = thread.lastElementChild;
-      if (target && typeof target.scrollIntoView === "function") {
+      if (!this.conversationOpen || epoch !== this.conversationScrollEpoch) return;
+      const content = this.conversationContentEl;
+      const target = this.conversationThreadEl?.lastElementChild;
+      if (!content || !target || !this.conversationFollowLatest) return;
+      // Recheck at execution: a pending frame must not undo a reader's scroll,
+      // even if its scroll event has not been delivered yet.
+      if (!forceScroll && !conversationCanFollowScroll(
+        this.conversationPinned, this.conversationLastScrollTop, content.scrollTop,
+      )) return;
+      if (typeof target.scrollIntoView === "function") {
         target.scrollIntoView({ block: "end" });
+        this.noteConversationScroll(content, true);
       }
     });
   }
