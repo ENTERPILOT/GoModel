@@ -66,6 +66,29 @@ virtual_models:
     target: kimicode/kimi-for-coding
 ```
 
+## Schematy narzędzi
+
+Endpointy Moonshot i Kimi walidują `parameters` każdego narzędzia względem Moonshot Flavored JSON
+Schema i odrzucają cały request z błędem `400 ... is not a valid moonshot flavored json schema`,
+gdy choć jedno narzędzie używa nieobsługiwanej konstrukcji. GoModel przepisuje odrzucane przez
+upstream konstrukcje przed przekazaniem requestu na `/v1/chat/completions`, `/v1/responses` i
+`/v1/messages` — zarówno dla providera `kimicode`, jak i dla providerów `openai`, których
+`base_url` wskazuje na `api.moonshot.ai`, `api.moonshot.cn`, `api.kimi.ai` lub `api.kimi.com`:
+
+| Wysłane przez klienta | Przekazane do upstreamu |
+| --- | --- |
+| `enum` bez `type` lub z tablicą wielu typów odrzucaną przez MFJS | `type` wywnioskowany z wartości; wartości różnych typów zamieniane na typowane gałęzie `anyOf`; puste `enum: []` jest usuwane (niepoprawne wartości `type` pozostają bez zmian) |
+| Krotkowe `items` (tablica schematów) | Jeden schemat akceptujący dowolny element |
+| Schemat logiczny (`true`, `false`) dla `parameters`, właściwości, `items`, gałęzi `anyOf` lub wpisu w `$defs` / `definitions`; albo `parameters: null` | `{}`, `{"not": {}}` (wartości logiczne w `additionalProperties` pozostają bez zmian) |
+| `"description": null` | Usunięte |
+
+Konstrukcje zależne od kontekstu lub ignorowane, które Moonshot już akceptuje bądź kanonizuje po
+stronie serwera (takie jak `oneOf`, `const`, `format` oraz ograniczenia obok `$ref` lub `anyOf`),
+nie są przekształcane, natomiast lokalne naprawy z powyższej tabeli (takie jak usuwanie
+`"description": null`) nadal są stosowane. Konstrukcje nienadające się do naprawy (na przykład
+nierozwiązywalny `$ref` lub niepoprawne wartości słów kluczowych) pozostają w wysłanej postaci, a
+schematy `response_format` i requesty passthrough nie są przepisywane.
+
 ## Embeddingi
 
 Kimi Code udostępnia `bge_m3_embed` do embeddingów, ale ten model nie jest udokumentowany

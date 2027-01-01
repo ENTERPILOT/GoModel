@@ -4,7 +4,8 @@
 // completions, model listing, embeddings, and passthrough go through the
 // shared chat-centric adapter, while the Responses API is served natively by
 // the upstream /responses endpoint. Kimi Code retains no responses, so
-// store=true is pinned to false.
+// store=true is pinned to false. Tool parameter schemas are adapted to
+// Moonshot Flavored JSON Schema on both chat and native Responses paths.
 package kimicode
 
 import (
@@ -43,8 +44,9 @@ var _ core.Provider = (*Provider)(nil)
 // New creates a new Kimi Code provider.
 func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Provider {
 	return &Provider{openai.NewChatCompatible(cfg.APIKey, opts, openai.CompatibleProviderConfig{
-		ProviderName: "kimicode",
-		BaseURL:      providers.ResolveBaseURL(cfg.BaseURL, defaultBaseURL),
+		ProviderName:          "kimicode",
+		BaseURL:               providers.ResolveBaseURL(cfg.BaseURL, defaultBaseURL),
+		SanitizeMoonshotTools: true,
 	})}
 }
 

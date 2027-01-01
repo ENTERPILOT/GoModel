@@ -52,6 +52,19 @@ virtual_models:
     target: kimicode/kimi-for-coding
 ```
 
+## 工具 Schema
+
+Moonshot 与 Kimi 端点会按照 Moonshot Flavored JSON Schema 校验每个工具的 `parameters`；只要有一个工具使用了不受支持的写法，整个请求就会以 `400 ... is not a valid moonshot flavored json schema` 失败。GoModel 会在 `/v1/chat/completions`、`/v1/responses` 和 `/v1/messages` 转发前改写上游拒绝的写法——同时适用于 `kimicode` 提供商，以及 `base_url` 指向 `api.moonshot.ai`、`api.moonshot.cn`、`api.kimi.ai` 或 `api.kimi.com` 的 `openai` 提供商：
+
+| 客户端发送 | 转发至上游 |
+| --- | --- |
+| 缺少 `type` 或带有 MFJS 拒绝的多类型数组的 `enum` | 根据取值推断 `type`；混合类型拆分为带类型的 `anyOf` 分支；空的 `enum: []` 会被移除（格式错误的 `type` 值保持原样） |
+| 元组形式的 `items`（Schema 数组） | 一个可接受任意成员的 Schema |
+| 用于 `parameters`、属性、`items`、`anyOf` 分支或 `$defs` / `definitions` 条目的布尔 Schema（`true`、`false`），或 `parameters: null` | `{}`、`{"not": {}}`（`additionalProperties` 的布尔值保持不变） |
+| `"description": null` | 移除 |
+
+Moonshot 已支持或会在服务端结合完整上下文规范化的写法（如 `oneOf`、`const`、`format`，以及与 `$ref` 或 `anyOf` 并列的约束）不会被改写结构，但上表中的局部修复（如移除 `"description": null`）仍会执行。无法由本地修复的片段（如无法解析的 `$ref` 或格式错误的关键字值）会保留原值；`response_format` 中的 Schema 与透传请求不会被改写。
+
 ## 嵌入
 
 Kimi Code 提供用于嵌入的 `bge_m3_embed`，但上游并未为该模型提供文档。请将其视为实验性功能：在生产工作流中依赖它之前，请先在您的账户中测试其可用性和维度。
