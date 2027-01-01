@@ -208,8 +208,8 @@ zostało obsłużone poprzednim razem (wbudowany `string_replace` tak robi, wię
 reguła typu `a => aa` jest stosowana raz, a nie do własnego wyniku). Dopasowanie, które
 dotyka końca okna, może jeszcze urosnąć wraz z następną deltą, więc plugin
 może zostawić je bez edycji: ogon pokaże je ponownie następnym razem. `StreamEvent.Final`
-oznacza ostatnie zdarzenie okna (stream się skończył albo delta innego rodzaju
-je opróżniła), po którym nic nie jest wstrzymywane, więc odłożona w ten sposób edycja
+oznacza ostatnie zdarzenie okna (choice się zakończył, delta innego rodzaju
+je opróżniła albo stream się skończył), po którym nic nie jest wstrzymywane, więc odłożona w ten sposób edycja
 musi wtedy nastąpić. `string_replace` robi tak dla dopasowań mieszczących się w jego lookbehind,
 więc otwarty wzorzec obejmuje cały klucz. Chunk czatu,
 który zawiera tekst razem z `finish_reason` lub `usage`, jest również dzielony
@@ -220,8 +220,9 @@ z pustym tekstem, gdy plugin ten tekst usunął.
 taki jak klasyfikator lub detektor nazwanych encji wywołujący sidecar, nie może sobie pozwolić
 na wywołanie dla każdego tokena. `MinChunkChars` sprawia, że GoModel zbiera delty tekstu
 choice, dopóki nie oczekuje co najmniej tyle nowych znaków, i przekazuje je
-jako jedno zdarzenie tekstowe; zdarzenie nietekstowe i koniec streamu opróżniają krótszą
-serię. Działa razem z lookbehind: wstrzymany ogon rozpoczyna okno, a
+jako jedno zdarzenie tekstowe; zakończenie tego choice, delta innego rodzaju
+dla niego oraz koniec streamu opróżniają krótszą serię, natomiast zdarzenia
+bez tekstu przechodzą bez opróżniania. Działa razem z lookbehind: wstrzymany ogon rozpoczyna okno, a
 `Overlap` nadal go uwzględnia, więc obowiązuje ten sam kontrakt edycji. Klient
 czeka na maksymalnie `MinChunkChars` znaków naraz, a największa wartość
 wśród instancji transform w streamie dotyczy ich wszystkich, z limitem

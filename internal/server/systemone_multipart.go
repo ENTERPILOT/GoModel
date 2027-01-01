@@ -84,6 +84,9 @@ func systemOneMultipartToJSON(contentType string, body []byte) ([]byte, error) {
 	if err := json.Unmarshal(request, &top); err != nil {
 		return nil, fmt.Errorf("the request part is not a JSON request: %w", err)
 	}
+	if err := validateNativeDecisionBody(request, "model", "state", "assets", "questions"); err != nil {
+		return nil, err
+	}
 	used := make(map[string]struct{}, len(images))
 	for ref, asset := range top.Assets {
 		rawPart, ok := asset["part"]

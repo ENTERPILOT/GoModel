@@ -66,6 +66,28 @@ virtual_models:
     target: kimicode/kimi-for-coding
 ```
 
+## Tool schemas
+
+Moonshot and Kimi endpoints validate every tool's `parameters` against Moonshot Flavored JSON
+Schema and reject the whole request with `400 ... is not a valid moonshot flavored json schema`
+when one tool uses an unsupported construct. GoModel rewrites the constructs upstream rejects
+before forwarding on `/v1/chat/completions`, `/v1/responses`, and `/v1/messages` — both for the
+`kimicode` provider and for `openai` providers whose `base_url` targets `api.moonshot.ai`,
+`api.moonshot.cn`, `api.kimi.ai`, or `api.kimi.com`:
+
+| Sent by the client | Forwarded upstream |
+| --- | --- |
+| `enum` without `type`, or with a multi-type array MFJS rejects | `type` inferred from the values; mixed types become typed `anyOf` branches; empty `enum: []` is dropped (malformed `type` values are left as sent) |
+| Tuple `items` (an array of schemas) | One schema accepting any member |
+| Boolean schema (`true`, `false`) for `parameters`, a property, `items`, an `anyOf` branch, or a `$defs` / `definitions` entry; or `parameters: null` | `{}`, `{"not": {}}` (`additionalProperties` booleans stay as sent) |
+| `"description": null` | Dropped |
+
+Context-dependent or ignored constructs that Moonshot already accepts or canonicalizes server-side
+(such as `oneOf`, `const`, `format`, and constraints beside `$ref` or `anyOf`) are not reshaped,
+while local repairs above (such as dropping `"description": null`) still apply. Unrepairable
+constructs (such as an unresolvable `$ref` or malformed keyword values) are left as sent, and
+`response_format` schemas and passthrough requests are not rewritten.
+
 ## Embeddings
 
 Kimi Code exposes `bge_m3_embed` for embeddings, but this model is not documented

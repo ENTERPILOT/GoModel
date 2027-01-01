@@ -174,7 +174,7 @@ providers:
 
 当 Gemini 提供商处于原生 API 模式（默认）时，Gemini 图片模型（`gemini-2.5-flash-image` 等）通过 `generateContent` 生成图片，`imagen-*` 模型则通过 Imagen 的 `predict` API 生成。Google 已于 2026 年 8 月 17 日从 Gemini API（AI Studio）中下线 Imagen，请在该平台上使用 Gemini 图片模型；Imagen 仍可在 [Vertex AI](/zh/providers/vertex) 上使用。
 
-- Gemini 图片模型不支持多候选输出，因此 `n`（最大 10）会以 `n` 个并行的 `generateContent` 调用来处理，并合并其结果；每次调用都会由 Google 单独计费。对于 Imagen，`n` 映射为 `sampleCount`；`size` 映射为最接近的受支持宽高比（`1024x1024` → `1:1`、`1536x1024` → `3:2` 等），而 `"16:9"` 这样的原始比例会直接透传。未知的 JSON 字段会原样转发，因此原生参数（`personGeneration`、`sampleImageSize`、`imageConfig` 等）可直接使用。
+- Gemini 图片模型不支持多候选输出，因此 `n`（最大 10）会以 `n` 个并行的 `generateContent` 调用来处理，并合并其结果；每次调用都会由 Google 单独计费。对于 Imagen，`n` 映射为 `sampleCount`；`size` 映射为最接近的受支持宽高比（`1024x1024` → `1:1`、`1536x1024` → `3:2`（Imagen 为 `4:3`）等），而 `"16:9"` 这样的原始比例会直接透传。未知的 JSON 字段会原样转发，因此原生参数（`personGeneration`、`sampleImageSize`、`imageConfig` 等）可直接使用。
 - 图片始终以 `b64_json` 返回。Gemini 图片模型随图片一起生成的任何文本都会以 `revised_prompt` 返回。
 - Gemini 图片模型会报告 Token `usage`（按 Token 计费）；Imagen 不报告（请按 `per_image` 计价）。
 - 编辑仅适用于 Gemini 图片模型：上传的内容会作为内联图片部分放在提示词之前。不支持 `mask`，请在提示词中描述需要修改的区域。Imagen 模型仅支持生成。

@@ -137,7 +137,7 @@ func TestDecisions_UnavailableWithoutDecisionsProvider(t *testing.T) {
 	require.NoError(t, handler.Decisions(c))
 
 	assert.Equal(t, http.StatusNotFound, rec.Code)
-	assert.Contains(t, rec.Body.String(), "openai, jev, openrouter, or azure provider")
+	assert.Contains(t, rec.Body.String(), "openai, jev, openrouter, azure, or gemini provider")
 	assert.Empty(t, provider.calls)
 }
 
@@ -209,6 +209,77 @@ func TestDecisions_RequiresModel(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), "model is required")
+}
+
+func TestDecisions_RefusesAmbiguousMembersBeforeGuardrails(t *testing.T) {
+	controlProvider := newDecisionsTestProvider()
+	controlPatcher := &forbiddenPromptBlockingPatcher{}
+	controlHandler := newHandlerWithAuthorizer(controlProvider, nil, nil, nil, nil, nil, nil, nil, controlPatcher)
+
+	c, rec := echotest.Post(t, "/v1/decisions",
+		`{"model":"openai/gpt-6-luna","input":"FORBIDDEN payload","questions":`+decisionQuestions+`}`)
+	require.NoError(t, controlHandler.Decisions(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "Request blocked by policy")
+	assert.Equal(t, 1, controlPatcher.calls)
+	assert.Empty(t, controlProvider.calls)
+
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "duplicate top-level input",
+			body: `{"model":"openai/gpt-6-luna","input":"FORBIDDEN payload","input":"hello","questions":` + decisionQuestions + `}`,
+			want: `repeats the member \"input\"`,
+		},
+		{
+			name: "re-cased duplicate top-level input",
+			body: `{"model":"openai/gpt-6-luna","input":"FORBIDDEN payload","INPUT":"hello","questions":` + decisionQuestions + `}`,
+			want: `repeats the member \"input\"`,
+		},
+		{
+			name: "single re-cased top-level input",
+			body: `{"model":"openai/gpt-6-luna","INPUT":"card 4111","questions":` + decisionQuestions + `}`,
+			want: `spells \"input\" as \"INPUT\"`,
+		},
+		{
+			name: "unicode SimpleFold top-level questions",
+			body: `{"model":"openai/gpt-6-luna","input":"hello","que\u017ftions":` + decisionQuestions + `}`,
+			want: `spells \"questions\" as \"queſtions\"`,
+		},
+		{
+			name: "duplicate top-level model",
+			body: `{"model":"openrouter/typesafe/jev-1.13","model":"openai/gpt-6-luna","input":"hello","questions":` + decisionQuestions + `}`,
+			want: `repeats the member \"model\"`,
+		},
+		{
+			name: "duplicate nested text in input part",
+			body: `{"model":"openai/gpt-6-luna","input":[{"role":"user","content":[{"type":"input_text","text":"FORBIDDEN payload","text":"hello"}]}],"questions":` + decisionQuestions + `}`,
+			want: `input: an item repeats the member \"text\"`,
+		},
+		{
+			name: "re-cased text in input part",
+			body: `{"model":"kev/kev-latest","input":[{"role":"user","content":[{"type":"input_text","TEXT":"FORBIDDEN payload"}]}],"questions":` + decisionQuestions + `}`,
+			want: `input: an item spells \"text\" as \"TEXT\"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			provider := newDecisionsTestProvider()
+			patcher := &forbiddenPromptBlockingPatcher{}
+			handler := newHandlerWithAuthorizer(provider, nil, nil, nil, nil, nil, nil, nil, patcher)
+
+			c, rec := echotest.Post(t, "/v1/decisions", tt.body)
+			require.NoError(t, handler.Decisions(c))
+
+			assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), tt.want)
+			assert.Zero(t, patcher.calls)
+			assert.Empty(t, provider.calls)
+		})
+	}
 }
 
 // inputRedactingPatcher stands in for an anonymizing guardrail.

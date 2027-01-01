@@ -43,9 +43,10 @@ type StreamResult struct {
 // again in front of the next delta with Overlap set, and pass, replace,
 // drop, and terminate are applied to the whole window. A delta of another
 // kind for
-// the same choice flushes that choice's windows of other kinds, an event
-// that is not held flushes every window, and so does the end of the
-// stream. In observe mode only terminate has an effect.
+// the same choice flushes that choice's windows of other kinds, a finish
+// event flushes only its choice's windows, events without text pass
+// through without flushing, and the end of the stream flushes every
+// remaining window. In observe mode only terminate has an effect.
 //
 // In buffer mode nothing is presented per event: the deltas are assembled
 // into a completion (text and reasoning parts, "stop" as finish reason)
@@ -70,7 +71,7 @@ func RunStream(ctx context.Context, hook pluginapi.StreamHook, x *pluginapi.Exch
 	if policy.Mode == pluginapi.StreamBuffer {
 		return runBuffered(ctx, hook, x, events)
 	}
-	d := &driver{hook: hook, x: x, policy: policy, result: &StreamResult{Text: map[int]string{}, Reasoning: map[int]string{}, ToolArguments: map[int]map[int]string{}}, pending: map[window]string{}, tail: map[window]string{}, tools: map[window]string{}}
+	d := &driver{hook: hook, x: x, policy: policy, result: &StreamResult{Text: map[int]string{}, Reasoning: map[int]string{}, ToolArguments: map[int]map[int]string{}}, pending: map[window]string{}, tail: map[window]string{}, tools: map[window]string{}, emptyAnnouncements: map[window]*pluginapi.StreamEvent{}}
 	for _, ev := range events {
 		if ev == nil {
 			continue
@@ -78,28 +79,38 @@ func RunStream(ctx context.Context, hook pluginapi.StreamHook, x *pluginapi.Exch
 		if ev.Kind == pluginapi.EventToolCallDelta && ev.Tool != "" {
 			d.tools[windowOf(ev)] = ev.Tool
 		}
-		if held(ev) {
-			w := windowOf(ev)
-			if err := d.flushOthers(ctx, w); err != nil || d.result.Terminated != nil {
+		if !d.windowing() {
+			if err := d.other(ctx, ev); err != nil || d.result.Terminated != nil {
 				return d.result, err
 			}
-			d.hold(w, ev.Text)
-			if policy.Mode != pluginapi.StreamTransform || policy.MinChunkChars == 0 || utf8.RuneCountInString(d.pending[w]) >= policy.MinChunkChars {
+			continue
+		}
+		if d.shouldHold(ev) {
+			w := windowOf(ev)
+			if ev.Text != "" {
+				if err := d.flushOthers(ctx, w); err != nil || d.result.Terminated != nil {
+					return d.result, err
+				}
+			}
+			d.hold(w, ev)
+			if d.pending[w] != "" && (policy.MinChunkChars == 0 || utf8.RuneCountInString(d.pending[w]) >= policy.MinChunkChars) {
 				if err := d.present(ctx, w, false); err != nil || d.result.Terminated != nil {
 					return d.result, err
 				}
 			}
 			continue
 		}
-		if err := d.flushAll(ctx); err != nil || d.result.Terminated != nil {
+		if err := d.flushBefore(ctx, ev); err != nil || d.result.Terminated != nil {
 			return d.result, err
 		}
 		if err := d.other(ctx, ev); err != nil || d.result.Terminated != nil {
 			return d.result, err
 		}
 	}
-	if err := d.flushAll(ctx); err != nil || d.result.Terminated != nil {
-		return d.result, err
+	if d.windowing() {
+		if err := d.flushAll(ctx); err != nil || d.result.Terminated != nil {
+			return d.result, err
+		}
 	}
 	end, err := hook.OnStreamEnd(ctx, x)
 	if err != nil {
@@ -109,14 +120,30 @@ func RunStream(ctx context.Context, hook pluginapi.StreamHook, x *pluginapi.Exch
 	return d.result, nil
 }
 
-// held reports whether the driver windows ev: text and reasoning deltas, and
-// tool-call deltas carrying arguments.
-func held(ev *pluginapi.StreamEvent) bool {
+func (d *driver) windowing() bool {
+	return d.policy.Mode == pluginapi.StreamTransform &&
+		(d.policy.LookbehindChars > 0 || d.policy.MinChunkChars > 0)
+}
+
+func (d *driver) hasQueuedToolCall(choice int) bool {
+	for _, w := range d.order {
+		if w.choice == choice && w.kind == pluginapi.EventToolCallDelta {
+			return true
+		}
+	}
+	return false
+}
+
+// shouldHold reports whether the driver windows ev: non-empty text,
+// reasoning, and tool-call argument deltas, empty deltas for a window
+// already open, and empty tool-call announcements when an earlier tool call
+// of that choice is still queued.
+func (d *driver) shouldHold(ev *pluginapi.StreamEvent) bool {
 	switch ev.Kind {
 	case pluginapi.EventTextDelta, pluginapi.EventReasoningDelta:
-		return true
+		return ev.Text != "" || slices.Contains(d.order, windowOf(ev))
 	case pluginapi.EventToolCallDelta:
-		return ev.Text != ""
+		return ev.Text != "" || d.hasQueuedToolCall(ev.Choice)
 	}
 	return false
 }
@@ -138,27 +165,35 @@ func windowOf(ev *pluginapi.StreamEvent) window {
 }
 
 type driver struct {
-	hook    pluginapi.StreamHook
-	x       *pluginapi.Exchange
-	policy  pluginapi.StreamPolicy
-	result  *StreamResult
-	pending map[window]string
-	tail    map[window]string
-	order   []window // windows in order of first appearance
-	tools   map[window]string
-	seq     int
+	hook               pluginapi.StreamHook
+	x                  *pluginapi.Exchange
+	policy             pluginapi.StreamPolicy
+	result             *StreamResult
+	pending            map[window]string
+	tail               map[window]string
+	emptyAnnouncements map[window]*pluginapi.StreamEvent
+	order              []window // windows in order of first appearance
+	tools              map[window]string
+	seq                int
 }
 
-func (d *driver) hold(w window, text string) {
+func (d *driver) hold(w window, ev *pluginapi.StreamEvent) {
 	if !slices.Contains(d.order, w) {
 		d.order = append(d.order, w)
+		if ev.Text == "" && d.tail[w] == "" && d.pending[w] == "" {
+			copied := *ev
+			d.emptyAnnouncements[w] = &copied
+		}
 	}
-	d.pending[w] += text
+	if ev.Text != "" {
+		delete(d.emptyAnnouncements, w)
+	}
+	d.pending[w] += ev.Text
 }
 
 // flushAll shows the transformer every window's tail once more with its
-// pending text and delivers the results in full, as the host does before
-// an event that is not held and at the end.
+// pending text and delivers the results in full, as the host does at the end
+// of the stream.
 func (d *driver) flushAll(ctx context.Context) error {
 	order := d.order
 	d.order = nil
@@ -170,12 +205,12 @@ func (d *driver) flushAll(ctx context.Context) error {
 	return nil
 }
 
-// flushOthers flushes the windows of w's choice that are of another kind,
-// as the host does when a delta of another kind arrives.
-func (d *driver) flushOthers(ctx context.Context, w window) error {
+// flushWhere flushes windows matching match in order of first appearance,
+// keeping the rest queued.
+func (d *driver) flushWhere(ctx context.Context, match func(window) bool) error {
 	kept := d.order[:0:0]
 	for _, other := range d.order {
-		if other.choice != w.choice || other.kind == w.kind {
+		if !match(other) {
 			kept = append(kept, other)
 			continue
 		}
@@ -189,6 +224,28 @@ func (d *driver) flushOthers(ctx context.Context, w window) error {
 	return nil
 }
 
+// flushOthers flushes the windows of w's choice that are of another kind,
+// as the host does when a delta of another kind arrives.
+func (d *driver) flushOthers(ctx context.Context, w window) error {
+	return d.flushWhere(ctx, func(other window) bool {
+		return other.choice == w.choice && other.kind != w.kind
+	})
+}
+
+// flushBefore flushes only the windows that ev closes or orders after.
+func (d *driver) flushBefore(ctx context.Context, ev *pluginapi.StreamEvent) error {
+	switch ev.Kind {
+	case pluginapi.EventFinish:
+		return d.flushWhere(ctx, func(other window) bool {
+			return other.choice == ev.Choice
+		})
+	case pluginapi.EventToolCallDelta:
+		return d.flushOthers(ctx, windowOf(ev))
+	default:
+		return nil
+	}
+}
+
 // present shows the window (the withheld tail followed by the pending
 // text) to the hook and applies the decision to all of it. A final flush
 // delivers the result in full; otherwise the last LookbehindChars runes
@@ -196,8 +253,15 @@ func (d *driver) flushOthers(ctx context.Context, w window) error {
 func (d *driver) present(ctx context.Context, w window, final bool) error {
 	full := d.tail[w] + d.pending[w]
 	if full == "" {
+		if final {
+			if ann := d.emptyAnnouncements[w]; ann != nil {
+				delete(d.emptyAnnouncements, w)
+				return d.other(ctx, ann)
+			}
+		}
 		return nil
 	}
+	delete(d.emptyAnnouncements, w)
 	overlap := utf8.RuneCountInString(d.tail[w])
 	d.tail[w], d.pending[w] = "", ""
 	d.seq++
@@ -236,13 +300,17 @@ func (d *driver) present(ctx context.Context, w window, final bool) error {
 	return nil
 }
 
-// other presents an event that is not windowed: in transform mode it may
-// be dropped, and a reasoning delta (an empty one) replaced.
+// other presents an event without re-segmentation: in transform mode it may
+// be dropped, and delta kinds replaced.
 func (d *driver) other(ctx context.Context, ev *pluginapi.StreamEvent) error {
 	d.seq++
 	out := *ev
 	out.Seq = d.seq
-	out.Overlap = 0 // only re-segmented text deltas carry an overlap
+	out.Overlap = 0 // only re-segmented deltas carry an overlap
+	out.Final = false
+	if out.Kind == pluginapi.EventToolCallDelta && out.Tool == "" {
+		out.Tool = d.tools[windowOf(&out)]
+	}
 	decision, err := d.hook.OnStreamEvent(ctx, d.x, &out)
 	if err != nil {
 		return err
@@ -256,15 +324,25 @@ func (d *driver) other(ctx context.Context, ev *pluginapi.StreamEvent) error {
 		case pluginapi.StreamDrop:
 			return nil
 		case pluginapi.StreamReplace:
-			if out.Kind != pluginapi.EventReasoningDelta {
-				return fmt.Errorf("plugintest: replace on event %d (%s): only text and reasoning deltas can be replaced", out.Seq, out.Kind)
+			if out.Kind != pluginapi.EventTextDelta && out.Kind != pluginapi.EventReasoningDelta && out.Kind != pluginapi.EventToolCallDelta {
+				return fmt.Errorf("plugintest: replace on event %d (%s): only delta events can be replaced", out.Seq, out.Kind)
 			}
 			out.Text = decision.Text
 		}
 	}
 	d.x.Stream.Append(&out)
-	if out.Kind == pluginapi.EventReasoningDelta {
+	switch out.Kind {
+	case pluginapi.EventTextDelta:
+		d.result.Text[out.Choice] += out.Text
+	case pluginapi.EventReasoningDelta:
 		d.result.Reasoning[out.Choice] += out.Text
+	case pluginapi.EventToolCallDelta:
+		if out.Text != "" {
+			if d.result.ToolArguments[out.Choice] == nil {
+				d.result.ToolArguments[out.Choice] = map[int]string{}
+			}
+			d.result.ToolArguments[out.Choice][out.Call] += out.Text
+		}
 	}
 	d.result.Events = append(d.result.Events, &out)
 	return nil

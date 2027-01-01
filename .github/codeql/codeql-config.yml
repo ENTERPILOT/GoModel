@@ -1,0 +1,9 @@
+name: GoModel CodeQL config
+
+query-filters:
+  # Every log call goes through slog: the JSON handler escapes values and the
+  # tint text handler quotes any value with spaces or control characters, so a
+  # user-supplied value cannot forge a log line. CodeQL does not model either
+  # handler and flagged nearly every slog call that carries a request field.
+  - exclude:
+      id: go/log-injection

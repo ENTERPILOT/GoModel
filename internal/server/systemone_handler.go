@@ -14,6 +14,7 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/gateway"
+	"github.com/enterpilot/gomodel/internal/geminiapi"
 	"github.com/enterpilot/gomodel/internal/plugins"
 )
 
@@ -35,26 +36,31 @@ const (
 	jevProviderType        = "jev"
 	openRouterProviderType = "openrouter"
 	azureProviderType      = "azure"
+	geminiProviderType     = "gemini"
 )
 
-// systemOneProviderTypes are the provider types that serve the System One API
-// natively: jev (TypeSafe's hosted Jev and self-hosted Kev servers),
-// OpenRouter, which serves Jev and Kev at the same path with the same request
-// and answer shapes, and Azure, whose Foundry resources serve
-// Microsoft-Decision-1 with them too. Configuring any makes /v1/systemone
+// systemOneProviderTypes are the provider types that answer System One
+// requests. Three serve the API natively: jev (TypeSafe's hosted Jev and
+// self-hosted Kev servers), OpenRouter, which serves Jev and Kev at the same
+// path with the same request and answer shapes, and Azure, whose Foundry
+// resources serve Microsoft-Decision-1 with them too. Gemini's Decisions API
+// asks the same questions under the same names, so a gemini provider answers
+// by renaming the members that differ. Configuring any makes /v1/systemone
 // available.
-var systemOneProviderTypes = []string{jevProviderType, openRouterProviderType, azureProviderType}
+var systemOneProviderTypes = []string{jevProviderType, openRouterProviderType, azureProviderType, geminiProviderType}
 
 // SystemOne handles POST /v1/systemone.
 //
 // It accepts TypeSafe's System One decision request (a state plus a map of
 // typed questions) and forwards it natively: the body reaches the provider
 // unchanged apart from the routed model name and guardrail edits to the
-// state. Requests are never translated to another API, so a model whose
-// provider has no System One API is rejected.
+// state. Gemini's decision models ask the same questions, so a request for
+// one is sent as a Gemini Decisions request and answered in System One's
+// shape. Requests are never translated to chat, so a model that answers
+// neither API is rejected.
 //
 // @Summary      Evaluate a System One decision request (Jev / Kev)
-// @Description  Available when a jev, openrouter, or azure provider is configured. The request and answer follow TypeSafe's System One API; models on providers without that API are rejected rather than translated.
+// @Description  Available when a jev, openrouter, azure, or gemini provider is configured. The request and answer follow TypeSafe's System One API. Gemini's decision models (gemini-decision-1) answer through Gemini's Decisions API, translated both ways; chat models are rejected rather than translated.
 // @Tags         systemone
 // @Accept       json,mpfd
 // @Produce      json
@@ -114,7 +120,7 @@ func (h *Handler) SystemOneSeparate(c *echo.Context) error {
 // serveSystemOne resolves, guards, and forwards one System One request.
 func (s *translatedInferenceService) serveSystemOne(c *echo.Context, route systemOneRoute) error {
 	if !systemOneAvailable(s.provider) {
-		return handleError(c, core.NewNotFoundError("POST "+route.path+" is available only when a jev, openrouter, or azure provider is configured"))
+		return handleError(c, core.NewNotFoundError("POST "+route.path+" is available only when a jev, openrouter, azure, or gemini provider is configured"))
 	}
 	body, err := requestBodyBytes(c)
 	if err != nil {
@@ -128,6 +134,9 @@ func (s *translatedInferenceService) serveSystemOne(c *echo.Context, route syste
 	var req core.SystemOneRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		return handleError(c, core.NewInvalidRequestError("invalid request body: "+err.Error(), err))
+	}
+	if err := validateNativeDecisionBody(body, "model", "state", "assets", "questions"); err != nil {
+		return handleError(c, err)
 	}
 	if strings.TrimSpace(req.Model) == "" {
 		return handleError(c, core.NewInvalidRequestError("model is required", nil).WithParam("model"))
@@ -252,8 +261,8 @@ func systemOneOnlyModel(provider core.RoutableProvider, resolution *core.Request
 func systemOneOnlyModelError(operation core.Operation, resolution *core.RequestModelResolution) error {
 	surface := strings.ReplaceAll(string(operation), "_", " ")
 	return core.NewInvalidRequestError(fmt.Sprintf(
-		"model %q is a System One decision model and does not support %s; it answers decision requests: send them to POST %s in OpenAI's format, or to POST %s in System One's",
-		resolution.RequestedQualifiedModel(), surface, decisionsRoute.path, systemOneEvaluate.path,
+		"model %q is a decision model and does not support %s; it answers decision requests: send them to POST %s in OpenAI's format, to POST %s in System One's, or to POST %s in Gemini's",
+		resolution.RequestedQualifiedModel(), surface, decisionsRoute.path, systemOneEvaluate.path, geminiDecisionsRoute.path,
 	), nil).WithParam("model")
 }
 
@@ -275,9 +284,13 @@ func systemOneUnsupportedModelError(c *echo.Context, route systemOneRoute, resol
 	if resolved != requested {
 		target += fmt.Sprintf(" (resolved to %q)", resolved)
 	}
+	advice := "a jev model, OpenRouter's typesafe/jev-1.13, an Azure Microsoft-Decision-1 deployment, or Gemini's gemini-decision-1"
+	if route.kevOnly {
+		advice = "a model of a jev provider that points at a Kev server"
+	}
 	return core.NewInvalidRequestError(fmt.Sprintf(
-		"model %s %s; %s forwards requests natively and does not translate them to other APIs, so use a System One model such as a jev model, OpenRouter's typesafe/jev-1.13, or an Azure Microsoft-Decision-1 deployment",
-		target, reason, route.path,
+		"model %s %s; %s answers with decision models only and does not translate requests to chat, so use %s",
+		target, reason, route.path, advice,
 	), nil).WithParam("model")
 }
 
@@ -325,9 +338,52 @@ func guardNativeMember[Req any](
 	if patched == nil || bytes.Equal(valueOf(patched), original) {
 		return body, nil
 	}
-	rewritten, err := replaceTopLevelMember(body, member, valueOf(patched))
+	rewritten, err := spliceTopLevelMember(body, member, valueOf(patched), true)
 	if err != nil {
 		return nil, core.NewInvalidRequestError("invalid request body: "+err.Error(), err)
 	}
 	return rewritten, nil
+}
+
+// validateNativeDecisionBody refuses a native decision or System One request
+// body that is not a JSON object, repeats a top-level member, or spells one
+// of the gateway-read canonicalMembers in another case (including Unicode
+// SimpleFold aliases such as U+017F). Decoders, translators, and upstreams
+// otherwise disagree on which member counts.
+func validateNativeDecisionBody(body []byte, canonicalMembers ...string) error {
+	repeated, hasRepeat, canonical, recased, isObject, err := geminiapi.ScanObjectMembers(body, canonicalMembers...)
+	if err != nil {
+		return core.NewInvalidRequestError("invalid request body: not valid JSON", err)
+	}
+	if !isObject {
+		return core.NewInvalidRequestError("invalid request body: a JSON object is required", nil)
+	}
+	if hasRepeat {
+		dupErr := core.NewInvalidRequestError(fmt.Sprintf("request body repeats the member %q; send each member once", repeated), nil)
+		if repeated != "" {
+			dupErr = dupErr.WithParam(repeated)
+		}
+		return dupErr
+	}
+	if canonical != "" {
+		return core.NewInvalidRequestError(fmt.Sprintf("request body spells %q as %q; use %q", canonical, recased, canonical), nil).WithParam(canonical)
+	}
+	return nil
+}
+
+// validateDecisionInputMembers refuses a Decisions input whose objects repeat
+// a member or spell one of canonicalMembers in another case, scanning the
+// input in one linear pass.
+func validateDecisionInputMembers(input []byte, kind string, canonicalMembers ...string) error {
+	repeated, hasRepeat, canonical, recased, err := geminiapi.ScanInputMembers(input, canonicalMembers...)
+	if err != nil {
+		return core.NewInvalidRequestError("input: not valid JSON: "+err.Error(), err).WithParam("input")
+	}
+	if hasRepeat {
+		return core.NewInvalidRequestError(fmt.Sprintf("input: %s repeats the member %q; send each member once", kind, repeated), nil).WithParam("input")
+	}
+	if canonical != "" {
+		return core.NewInvalidRequestError(fmt.Sprintf("input: %s spells %q as %q; use %q", kind, canonical, recased, canonical), nil).WithParam("input")
+	}
+	return nil
 }

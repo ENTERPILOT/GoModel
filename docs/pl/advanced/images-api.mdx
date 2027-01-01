@@ -245,7 +245,7 @@ Imagen pozostaje dostępny w [Vertex AI](/pl/providers/vertex).
   10) jest realizowane jako `n` równoległych wywołań `generateContent`, których wyniki są
   scalane – każde wywołanie jest rozliczane przez Google. Dla Imagen `n` mapuje się na
   `sampleCount`; `size` mapuje się na najbliższe obsługiwane
-  proporcje (`1024x1024` → `1:1`, `1536x1024` → `3:2`, ...), a surowe
+  proporcje (`1024x1024` → `1:1`, `1536x1024` → `3:2`, a dla Imagen `4:3`, ...), a surowe
   proporcje, takie jak `"16:9"`, są przekazywane bez zmian. Nieznane pola JSON są przekazywane
   dosłownie, więc parametry natywne (`personGeneration`, `sampleImageSize`,
   `imageConfig`, ...) działają bez zmian.

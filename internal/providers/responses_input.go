@@ -9,12 +9,38 @@ import (
 	"github.com/enterpilot/gomodel/internal/core"
 )
 
-// ConvertResponsesInputToMessages converts a Responses API input payload into Chat API messages.
-func ConvertResponsesInputToMessages(input any) ([]core.Message, error) {
-	return convertResponsesInputToMessagesWithToolNames(input, nil)
+// ResponsesChatOption changes how a Responses request is translated to chat
+// for a provider whose chat dialect differs from the default.
+type ResponsesChatOption func(*responsesChatOptions)
+
+type responsesChatOptions struct {
+	replayOrdinaryTurnReasoning bool
 }
 
-func convertResponsesInputToMessagesWithToolNames(input any, toolNames *ResponsesToolNameMap) ([]core.Message, error) {
+func newResponsesChatOptions(opts []ResponsesChatOption) responsesChatOptions {
+	var options responsesChatOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
+	return options
+}
+
+// ReplayOrdinaryTurnReasoning keeps a replayed reasoning item as
+// reasoning_content on the assistant turn it belongs to even when that turn
+// made no tool call. By default only tool-call turns keep it. Use it for a
+// provider that wants every earlier turn's reasoning back, and that adapts or
+// accepts reasoning_content on a plain assistant message.
+func ReplayOrdinaryTurnReasoning() ResponsesChatOption {
+	return func(o *responsesChatOptions) { o.replayOrdinaryTurnReasoning = true }
+}
+
+// ConvertResponsesInputToMessages converts a Responses API input payload into Chat API messages.
+func ConvertResponsesInputToMessages(input any, opts ...ResponsesChatOption) ([]core.Message, error) {
+	return convertResponsesInputToMessagesWithToolNames(input, nil, opts...)
+}
+
+func convertResponsesInputToMessagesWithToolNames(input any, toolNames *ResponsesToolNameMap, opts ...ResponsesChatOption) ([]core.Message, error) {
+	options := newResponsesChatOptions(opts)
 	if toolNames == nil {
 		toolNames = newResponsesToolNameMap()
 		reserveResponsesFlatFunctionNames(input, toolNames)
@@ -23,7 +49,7 @@ func convertResponsesInputToMessagesWithToolNames(input any, toolNames *Response
 	case string:
 		return []core.Message{{Role: "user", Content: in}}, nil
 	case []map[string]any, []any, []core.ResponsesInputElement:
-		return convertResponsesInputItems(responsesInputItemsSlice(in), toolNames)
+		return convertResponsesInputItems(responsesInputItemsSlice(in), toolNames, options)
 	case nil:
 		return nil, core.NewInvalidRequestError("invalid responses input: unsupported type", nil)
 	default:
@@ -98,7 +124,7 @@ func responsesInputFunctionCall(item any) (name, namespace string, ok bool) {
 	return "", "", false
 }
 
-func convertResponsesInputItems(items []any, toolNames *ResponsesToolNameMap) ([]core.Message, error) {
+func convertResponsesInputItems(items []any, toolNames *ResponsesToolNameMap, options responsesChatOptions) ([]core.Message, error) {
 	messages := make([]core.Message, 0, len(items))
 	var pendingAssistant *core.Message
 	var pendingReasoning string
@@ -118,8 +144,8 @@ func convertResponsesInputItems(items []any, toolNames *ResponsesToolNameMap) ([
 		// assistant tool-call message. DeepSeek requires it on the following
 		// tool-result request, while reasoning from ordinary assistant turns is
 		// intentionally omitted because it is not part of their next-turn
-		// context.
-		if reasoning != "" && len(pendingAssistant.ToolCalls) > 0 {
+		// context, unless the provider asks for it (ReplayOrdinaryTurnReasoning).
+		if reasoning != "" && (len(pendingAssistant.ToolCalls) > 0 || options.replayOrdinaryTurnReasoning) {
 			raw, err := json.Marshal(reasoning)
 			if err != nil {
 				return err

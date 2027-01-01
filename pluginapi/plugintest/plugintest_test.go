@@ -205,9 +205,10 @@ func TestRunStreamMultiChoiceAndOtherEvents(t *testing.T) {
 		kinds = append(kinds, string(ev.Kind)+":"+ev.Text)
 	}
 	// The reasoning delta of choice 0 flushes that choice's text; the usage
-	// event flushes the other windows in order of first appearance and was
-	// dropped; the tail comes last.
-	want := []string{"text_delta:zero", "text_delta:one", "reasoning_delta:think", "text_delta: more"}
+	// event passes through without flushing choice 1 or choice 0's reasoning
+	// and was dropped; choice 0's next text delta flushes its reasoning; the
+	// remaining windows flush at the end in order of first appearance.
+	want := []string{"text_delta:zero", "reasoning_delta:think", "text_delta:one", "text_delta: more"}
 	assert.Equal(t, strings.Join(want, ","), strings.Join(kinds, ","), "events = %v, want %v", kinds, want)
 	assert.Equal(t, "zero more", res.Text[0])
 	assert.Equal(t, "one", res.Text[1])
@@ -216,6 +217,86 @@ func TestRunStreamMultiChoiceAndOtherEvents(t *testing.T) {
 
 	// A dropped event never reached the stream state.
 	assert.Equal(t, "zero more", l.end.Message)
+}
+
+func TestRunStreamNonTextEventsKeepWithheldWindowsIntact(t *testing.T) {
+	interleaved := []struct {
+		name  string
+		event *pluginapi.StreamEvent
+	}{
+		{"other event", Event(pluginapi.EventOther)},
+		{"usage event", Event(pluginapi.EventUsage)},
+		{"empty text delta", TextDelta("")},
+		{"other choice finish", &pluginapi.StreamEvent{Kind: pluginapi.EventFinish, Choice: 1}},
+	}
+	for _, tc := range interleaved {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &redactor{policy: pluginapi.StreamPolicy{Mode: pluginapi.StreamTransform, LookbehindChars: 8, MinChunkChars: 32}}
+			res, err := RunStream(context.Background(), r, nil, []*pluginapi.StreamEvent{
+				{Kind: pluginapi.EventTextDelta, Choice: 1, Text: "other choice"},
+				TextDelta("my se"),
+				tc.event,
+				TextDelta("cret is safe"),
+				Event(pluginapi.EventFinish),
+			})
+			require.NoError(t, err)
+			assert.Equal(t, "my [x] is safe", res.Text[0])
+			assert.Equal(t, "other choice", res.Text[1])
+		})
+	}
+
+	t.Run("empty text delta does not flush open tool-call window", func(t *testing.T) {
+		a := &argsRedactor{redactor{policy: pluginapi.StreamPolicy{Mode: pluginapi.StreamTransform, LookbehindChars: 8, MinChunkChars: 32}}}
+		res, err := RunStream(context.Background(), a, nil, []*pluginapi.StreamEvent{
+			{Kind: pluginapi.EventToolCallDelta, Call: 0, Tool: "send", Text: `{"a":"se`},
+			TextDelta(""),
+			{Kind: pluginapi.EventToolCallDelta, Call: 1, Tool: "noop", Text: ""},
+			{Kind: pluginapi.EventToolCallDelta, Call: 0, Text: `cret"}`},
+			Event(pluginapi.EventFinish),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, `{"a":"[x]"}`, res.ToolArguments[0][0])
+		var toolCalls []int
+		for _, ev := range res.Events {
+			if ev.Kind == pluginapi.EventToolCallDelta {
+				toolCalls = append(toolCalls, ev.Call)
+			}
+		}
+		assert.Equal(t, []int{0, 1}, toolCalls, "call 0 must precede call 1's empty announcement")
+	})
+
+	t.Run("observe mode forwards empty deltas without windowing", func(t *testing.T) {
+		var seen int
+		obs := &observeCounter{
+			policy: pluginapi.StreamPolicy{Mode: pluginapi.StreamObserve, LookbehindChars: 8, MinChunkChars: 32},
+			onEvent: func() {
+				seen++
+			},
+		}
+		x := Exchange(nil, nil)
+		res, err := RunStream(context.Background(), obs, x, []*pluginapi.StreamEvent{
+			TextDelta(""),
+			TextDelta("hello"),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 2, seen)
+		assert.Equal(t, 2, x.Stream.Events())
+		assert.Equal(t, "hello", res.Text[0])
+	})
+}
+
+type observeCounter struct {
+	redactor
+	policy  pluginapi.StreamPolicy
+	onEvent func()
+}
+
+func (o *observeCounter) StreamPolicy() pluginapi.StreamPolicy { return o.policy }
+func (o *observeCounter) OnStreamEvent(_ context.Context, _ *pluginapi.Exchange, _ *pluginapi.StreamEvent) (pluginapi.StreamDecision, error) {
+	if o.onEvent != nil {
+		o.onEvent()
+	}
+	return pluginapi.Pass(), nil
 }
 
 func TestRunStreamBufferedRespondAndPresetResponse(t *testing.T) {

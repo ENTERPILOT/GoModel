@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -293,4 +294,79 @@ func TestSetBaseURL(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, capture.Count())
 	assert.Equal(t, "/responses", capture.Last(t).Path)
+}
+
+func TestProvider_SanitizesToolSchemas(t *testing.T) {
+	const rawBroken = `{"type":"object","properties":{"status":{"enum":["todo","in_progress","done"]}},"required":["status"]}`
+	const rawFixed = `{"type":"object","properties":{"status":{"type":"string","enum":["todo","in_progress","done"]}},"required":["status"]}`
+
+	decode := func(t *testing.T) map[string]any {
+		t.Helper()
+		var m map[string]any
+		require.NoError(t, json.Unmarshal([]byte(rawBroken), &m))
+		return m
+	}
+	encode := func(t *testing.T, v any) string {
+		t.Helper()
+		b, err := json.Marshal(v)
+		require.NoError(t, err)
+		return string(b)
+	}
+
+	t.Run("chat completion and streaming chat", func(t *testing.T) {
+		server, capture := providertest.JSONServer(t, http.StatusOK, providertest.ChatCompletionJSON)
+		p := newTestProvider(server)
+
+		req := &core.ChatRequest{
+			Model:    "kimi-for-coding",
+			Messages: []core.Message{{Role: "user", Content: "hi"}},
+			Tools: []map[string]any{{
+				"type":     "function",
+				"function": map[string]any{"name": "update_task", "parameters": decode(t)},
+			}},
+		}
+		_, err := p.ChatCompletion(context.Background(), req)
+		require.NoError(t, err)
+
+		fn := capture.Last(t).JSON(t)["tools"].([]any)[0].(map[string]any)["function"].(map[string]any)
+		assert.JSONEq(t, rawFixed, encode(t, fn["parameters"]))
+		assert.JSONEq(t, rawBroken, encode(t, req.Tools[0]["function"].(map[string]any)["parameters"]),
+			"caller request must not be mutated")
+
+		sseServer, sseCapture := providertest.SSEServer(t, providertest.ChatChunkSSE)
+		sseProvider := newTestProvider(sseServer)
+		stream, err := sseProvider.StreamChatCompletion(context.Background(), req)
+		require.NoError(t, err)
+		require.NoError(t, stream.Close())
+
+		sseFn := sseCapture.Last(t).JSON(t)["tools"].([]any)[0].(map[string]any)["function"].(map[string]any)
+		assert.JSONEq(t, rawFixed, encode(t, sseFn["parameters"]))
+	})
+
+	t.Run("native responses and streaming responses", func(t *testing.T) {
+		server, capture := providertest.JSONServer(t, http.StatusOK, responsesGoldenBody)
+		p := newTestProvider(server)
+
+		req := &core.ResponsesRequest{
+			Model: "kimi-for-coding",
+			Input: "hi",
+			Tools: []map[string]any{{"type": "function", "name": "update_task", "parameters": decode(t)}},
+		}
+		_, err := p.Responses(context.Background(), req)
+		require.NoError(t, err)
+
+		tool := capture.Last(t).JSON(t)["tools"].([]any)[0].(map[string]any)
+		assert.JSONEq(t, rawFixed, encode(t, tool["parameters"]))
+		assert.JSONEq(t, rawBroken, encode(t, req.Tools[0]["parameters"]),
+			"caller request must not be mutated")
+
+		sseServer, sseCapture := providertest.SSEServer(t, "event: response.completed\ndata: "+responsesGoldenBody+"\n\n")
+		sseProvider := newTestProvider(sseServer)
+		stream, err := sseProvider.StreamResponses(context.Background(), req)
+		require.NoError(t, err)
+		require.NoError(t, stream.Close())
+
+		sseTool := sseCapture.Last(t).JSON(t)["tools"].([]any)[0].(map[string]any)
+		assert.JSONEq(t, rawFixed, encode(t, sseTool["parameters"]))
+	})
 }

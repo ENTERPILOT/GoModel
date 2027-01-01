@@ -22,14 +22,15 @@ type ChatProvider interface {
 
 // ConvertResponsesRequestToChat converts a ResponsesRequest to a ChatRequest.
 // It also validates the supported Responses input shapes and returns an error
-// when the request cannot be converted safely.
-func ConvertResponsesRequestToChat(req *core.ResponsesRequest) (*core.ChatRequest, error) {
-	chatReq, _, err := ConvertResponsesRequestToChatWithToolNames(req)
+// when the request cannot be converted safely. Options select a provider's
+// deviation from the default translation.
+func ConvertResponsesRequestToChat(req *core.ResponsesRequest, opts ...ResponsesChatOption) (*core.ChatRequest, error) {
+	chatReq, _, err := ConvertResponsesRequestToChatWithToolNames(req, opts...)
 	return chatReq, err
 }
 
 // ConvertResponsesRequestToChatWithToolNames also returns the namespace map.
-func ConvertResponsesRequestToChatWithToolNames(req *core.ResponsesRequest) (*core.ChatRequest, *ResponsesToolNameMap, error) {
+func ConvertResponsesRequestToChatWithToolNames(req *core.ResponsesRequest, opts ...ResponsesChatOption) (*core.ChatRequest, *ResponsesToolNameMap, error) {
 	if req == nil {
 		return nil, nil, core.NewInvalidRequestError("responses request is required", nil)
 	}
@@ -90,7 +91,7 @@ func ConvertResponsesRequestToChatWithToolNames(req *core.ResponsesRequest) (*co
 		})
 	}
 
-	messages, err := convertResponsesInputToMessagesWithToolNames(req.Input, toolNames)
+	messages, err := convertResponsesInputToMessagesWithToolNames(req.Input, toolNames, opts...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -410,8 +411,8 @@ func normalizeResponsesAllowedToolsForChat(choice map[string]any, toolNames *Res
 // ResponsesViaChat implements the Responses API by converting to/from Chat format.
 // providerName attributes errors raised here, before the router stamps the
 // response with its provider.
-func ResponsesViaChat(ctx context.Context, p ChatProvider, req *core.ResponsesRequest, providerName string) (*core.ResponsesResponse, error) {
-	chatReq, toolNames, err := ConvertResponsesRequestToChatWithToolNames(req)
+func ResponsesViaChat(ctx context.Context, p ChatProvider, req *core.ResponsesRequest, providerName string, opts ...ResponsesChatOption) (*core.ResponsesResponse, error) {
+	chatReq, toolNames, err := ConvertResponsesRequestToChatWithToolNames(req, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -431,8 +432,8 @@ func ResponsesViaChat(ctx context.Context, p ChatProvider, req *core.ResponsesRe
 }
 
 // StreamResponsesViaChat implements streaming Responses API by converting to/from Chat format.
-func StreamResponsesViaChat(ctx context.Context, p ChatProvider, req *core.ResponsesRequest, providerName string) (io.ReadCloser, error) {
-	chatReq, toolNames, err := ConvertResponsesRequestToChatWithToolNames(req)
+func StreamResponsesViaChat(ctx context.Context, p ChatProvider, req *core.ResponsesRequest, providerName string, opts ...ResponsesChatOption) (io.ReadCloser, error) {
+	chatReq, toolNames, err := ConvertResponsesRequestToChatWithToolNames(req, opts...)
 	if err != nil {
 		return nil, err
 	}

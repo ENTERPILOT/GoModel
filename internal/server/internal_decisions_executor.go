@@ -55,14 +55,20 @@ func (e *InternalDecisionsExecutor) Decide(ctx context.Context, body []byte) (an
 	s := e.service
 	router, ok := s.provider.(core.RoutableDecisions)
 	if !ok || len(router.DecisionsProviderTypes()) == 0 {
-		return nil, core.NewNotFoundError("decisions are available only when an openai, jev, openrouter, or azure provider is configured")
+		return nil, core.NewNotFoundError("decisions are available only when an openai, jev, openrouter, azure, or gemini provider is configured")
 	}
 	var req core.DecisionRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, core.NewInvalidRequestError("invalid decision request: "+err.Error(), err)
 	}
+	if err := validateNativeDecisionBody(body, "model", "input", "questions"); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(req.Model) == "" {
 		return nil, core.NewInvalidRequestError("model is required", nil).WithParam("model")
+	}
+	if err := validateDecisionInputMembers(req.Input, "an item", "type", "role", "content", "text", "image_url", "url"); err != nil {
+		return nil, err
 	}
 	if ctx == nil {
 		ctx = context.Background()

@@ -113,8 +113,11 @@ type systemOnePlan struct {
 	choiceKeys []map[string]json.RawMessage
 }
 
-func planSystemOne(req *decisionRequest) (*systemOnePlan, error) {
-	state, assets, err := systemOneState(req.Input)
+func planSystemOne(req *decisionRequest, assetFor func(imageURL string) (any, error)) (*systemOnePlan, error) {
+	if assetFor == nil {
+		assetFor = func(imageURL string) (any, error) { return imageAsset(imageURL) }
+	}
+	state, assets, err := systemOneState(req.Input, assetFor)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +234,7 @@ func choiceKey(value json.RawMessage) (string, error) {
 // image references in input order, with each image listed once in assets
 // under its reference; System One puts the image wherever its reference
 // stands.
-func systemOneState(input json.RawMessage) (any, orderedObject, error) {
+func systemOneState(input json.RawMessage, assetFor func(imageURL string) (any, error)) (any, orderedObject, error) {
 	trimmed := bytes.TrimSpace(input)
 	if len(trimmed) == 0 || core.IsJSONNull(trimmed) {
 		return nil, nil, core.NewInvalidRequestError("input is required", nil).WithParam("input")
@@ -271,7 +274,7 @@ func systemOneState(input json.RawMessage) (any, orderedObject, error) {
 			case "input_text":
 				items, texts = append(items, part.Text), append(texts, part.Text)
 			case "input_image":
-				asset, err := imageAsset(part.ImageURL)
+				asset, err := assetFor(part.ImageURL)
 				if err != nil {
 					return nil, nil, core.NewInvalidRequestError(fmt.Sprintf("input[%d].content[%d]: %v", i, j, err), err).WithParam("input")
 				}
