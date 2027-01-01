@@ -157,6 +157,10 @@ observability, and the usage entry is labelled with the cost source
 `edenai_cost`. If a response carries no usable cost, GoModel falls back to the
 discovered per-model pricing above.
 
+For successful synchronous `POST /p/edenai/universal-ai` calls, GoModel records
+Eden's reported `cost` even when the response has no token counts. For example,
+an OCR request billed by page appears in usage with zero tokens.
+
 <Note>
   The `provider` member Eden returns (`"openai"`, `"deepinfra"`) names the
   upstream Eden routed to. GoModel reports `edenai` as the executing provider —

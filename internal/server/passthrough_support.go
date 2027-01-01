@@ -340,15 +340,17 @@ func passthroughRequestLogPath(c *echo.Context, providerType, endpoint string, i
 	return passthroughStreamRequestLogPath("", providerType, endpoint)
 }
 
-func (s *passthroughService) proxyPassthroughResponse(c *echo.Context, providerType, providerName, endpoint string, info *core.PassthroughRouteInfo, resp *core.PassthroughResponse) error {
-	return proxyPassthroughResponse(c, s.logger, s.usageLogger, s.pricingResolver, providerType, providerName, endpoint, info, resp)
+// Native forwarding shares the relay without opting into /p/ route filters.
+func proxyPassthroughResponse(c *echo.Context, logger requestlog.LoggerInterface, usageLogger usage.LoggerInterface, pricingResolver usage.PricingResolver, providerType, providerName, endpoint string, info *core.PassthroughRouteInfo, resp *core.PassthroughResponse, extraObservers ...streaming.Observer) error {
+	s := passthroughService{logger: logger, usageLogger: usageLogger, pricingResolver: pricingResolver}
+	return s.proxyPassthroughResponse(c, providerType, providerName, endpoint, info, resp, extraObservers...)
 }
 
 // proxyPassthroughResponse relays a provider-native response (JSON or SSE) to
 // the client, attaching request log and usage stream observers plus any
 // extraObservers the caller supplies for SSE responses. It is shared by the
 // /p/ passthrough surface and the /v1/messages native forwarding path.
-func proxyPassthroughResponse(c *echo.Context, logger requestlog.LoggerInterface, usageLogger usage.LoggerInterface, pricingResolver usage.PricingResolver, providerType, providerName, endpoint string, info *core.PassthroughRouteInfo, resp *core.PassthroughResponse, extraObservers ...streaming.Observer) error {
+func (s *passthroughService) proxyPassthroughResponse(c *echo.Context, providerType, providerName, endpoint string, info *core.PassthroughRouteInfo, resp *core.PassthroughResponse, extraObservers ...streaming.Observer) error {
 	if resp == nil || resp.Body == nil {
 		return handleError(c, core.NewProviderError(providerType, http.StatusBadGateway, "provider returned empty passthrough response", nil))
 	}
@@ -389,6 +391,7 @@ func proxyPassthroughResponse(c *echo.Context, logger requestlog.LoggerInterface
 		requestlog.MarkEntryAsStreaming(c, true)
 		requestlog.EnrichEntryWithStream(c, true)
 		workflow := core.GetWorkflow(c.Request().Context())
+		logger := s.logger
 		requestLogEnabled := logger != nil && logger.Config().Enabled && (workflow == nil || workflow.RequestLogEnabled())
 
 		entry := requestlog.GetStreamEntryFromContext(c)
@@ -421,7 +424,7 @@ func proxyPassthroughResponse(c *echo.Context, logger requestlog.LoggerInterface
 				observers = append(observers, observer)
 			}
 		}
-		if observer := passthroughUsageObserver(c, usageLogger, pricingResolver, workflow, model, providerType, providerName, requestID, usagePath); observer != nil {
+		if observer := passthroughUsageObserver(c, s.usageLogger, s.pricingResolver, workflow, model, providerType, providerName, requestID, usagePath); observer != nil {
 			observers = append(observers, observer)
 		} else if tokenObserver := usage.NewStreamOutputTokenObserver(core.StreamOutputTokensFromContext(c.Request().Context()), providerType); tokenObserver != nil {
 			observers = append(observers, tokenObserver)
@@ -453,7 +456,7 @@ func proxyPassthroughResponse(c *echo.Context, logger requestlog.LoggerInterface
 	// logged by the regular request log middleware.
 	var observers []streaming.Observer
 	if isObservablePassthroughStatus(resp.StatusCode) {
-		observers = passthroughJSONResponseObservers(c, usageLogger, pricingResolver, providerType, providerName, endpoint, info, extraObservers)
+		observers = s.passthroughJSONResponseObservers(c, providerType, providerName, endpoint, info, extraObservers)
 	}
 	if readsFirst {
 		lead, first, rest, err := readJSONStart(resp.Body, maxObservedJSONResponseBytes)
@@ -740,7 +743,7 @@ func passthroughUsageObserver(c *echo.Context, usageLogger usage.LoggerInterface
 // passthroughJSONResponseObservers assembles the observers interested in a
 // completed non-streaming JSON passthrough response: the usage accounting
 // observer plus any caller-supplied extras (response feedback).
-func passthroughJSONResponseObservers(c *echo.Context, usageLogger usage.LoggerInterface, pricingResolver usage.PricingResolver, providerType, providerName, endpoint string, info *core.PassthroughRouteInfo, extraObservers []streaming.Observer) []streaming.Observer {
+func (s *passthroughService) passthroughJSONResponseObservers(c *echo.Context, providerType, providerName, endpoint string, info *core.PassthroughRouteInfo, extraObservers []streaming.Observer) []streaming.Observer {
 	workflow := core.GetWorkflow(c.Request().Context())
 	requestID := requestIDFromContextOrHeader(c.Request())
 	usagePath := passthroughRequestLogPath(c, providerType, endpoint, info)
@@ -754,8 +757,12 @@ func passthroughJSONResponseObservers(c *echo.Context, usageLogger usage.LoggerI
 	model = resolvedModelFromWorkflow(workflow, model)
 
 	observers := make([]streaming.Observer, 0, 1+len(extraObservers))
-	if observer := passthroughUsageObserver(c, usageLogger, pricingResolver, workflow, model, providerType, providerName, requestID, usagePath); observer != nil {
-		observers = append(observers, observer)
+	if observer := passthroughUsageObserver(c, s.usageLogger, s.pricingResolver, workflow, model, providerType, providerName, requestID, usagePath); observer != nil {
+		var filter func(map[string]any) bool
+		if costFilter := s.passthroughCostOnlyFilters[providerType]; costFilter != nil {
+			filter = costFilter(c.Request().Method, endpoint)
+		}
+		observers = append(observers, observer.WithCostOnlyFilter(filter))
 	}
 	return append(observers, extraObservers...)
 }

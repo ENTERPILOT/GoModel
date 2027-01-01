@@ -170,6 +170,7 @@ func (b *bootstrap) initServerConfig() error {
 		KeepOnlyAliasesAtModelsEndpoint: appCfg.Models.KeepOnlyAliasesAtModelsEndpoint,
 		VLLMDiscoveryCompat:             appCfg.Models.VLLMDiscoveryCompat,
 		PassthroughSemanticEnrichers:    b.cfg.Factory.PassthroughSemanticEnrichers(),
+		PassthroughCostOnlyFilters:      b.cfg.Factory.PassthroughCostOnlyFilters(),
 		BatchStore:                      app.batch,
 		FileStore:                       app.fileStore,
 		MediaStore:                      app.media.Service,

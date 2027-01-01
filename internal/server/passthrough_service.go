@@ -20,6 +20,7 @@ type passthroughService struct {
 	pricingResolver              usage.PricingResolver
 	normalizePassthroughV1Prefix bool
 	enabledPassthroughProviders  map[string]struct{}
+	passthroughCostOnlyFilters   map[string]core.PassthroughCostFilter
 }
 
 // validatePassthroughAccess checks a body that names a model like any model
