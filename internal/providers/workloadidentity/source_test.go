@@ -444,6 +444,35 @@ func TestSourceReportsMissingIdentityTokenFile(t *testing.T) {
 	assert.Equal(t, 0, server.count())
 }
 
+func TestSourceRejectsNonRegularOrOversizedIdentityTokenFile(t *testing.T) {
+	server := newTokenServer(t, func(int) (int, string) { return http.StatusOK, tokenJSON("a", 3600) })
+
+	t.Run("directory", func(t *testing.T) {
+		cfg := anthropicConfig(server.URL)
+		cfg.IdentityTokenFile = t.TempDir()
+		source := newSource(t, cfg, newClock())
+
+		_, err := source.Token(t.Context())
+		require.ErrorContains(t, err, "read identity_token_file")
+		require.ErrorContains(t, err, "not a regular file")
+		assert.Equal(t, 0, server.count())
+	})
+
+	t.Run("oversized file", func(t *testing.T) {
+		big := filepath.Join(t.TempDir(), "huge-token")
+		require.NoError(t, os.WriteFile(big, make([]byte, maxIdentityTokenFileBytes+1), 0o600))
+
+		cfg := anthropicConfig(server.URL)
+		cfg.IdentityTokenFile = big
+		source := newSource(t, cfg, newClock())
+
+		_, err := source.Token(t.Context())
+		require.ErrorContains(t, err, "read identity_token_file")
+		require.ErrorContains(t, err, "larger than 1 MiB")
+		assert.Equal(t, 0, server.count())
+	})
+}
+
 func TestConfigValidate(t *testing.T) {
 	anthropic := anthropicConfig("https://api.anthropic.com/v1/oauth/token")
 	openai := Config{Grant: TokenExchange, TokenEndpoint: OpenAITokenEndpoint,

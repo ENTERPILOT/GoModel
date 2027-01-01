@@ -9,9 +9,11 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
+	"syscall"
 
 	"github.com/goccy/go-json"
 
@@ -19,9 +21,14 @@ import (
 	"golang.org/x/oauth2/google"
 
 	"github.com/enterpilot/gomodel/internal/httpclient"
+	"github.com/enterpilot/gomodel/internal/pemfile"
 )
 
 const DefaultScope = "https://www.googleapis.com/auth/cloud-platform"
+
+// maxServiceAccountFileBytes bounds a service_account_file read so a mispointed
+// path or device cannot exhaust memory.
+const maxServiceAccountFileBytes = 1 << 20
 
 // QuotaProjectHeader is the HTTP header Google APIs read to determine which
 // project to bill and count quota against. Required for ADC user credentials
@@ -159,13 +166,45 @@ func serviceAccountJSON(cfg Config) ([]byte, error) {
 		return []byte(value), nil
 	}
 	if path := strings.TrimSpace(cfg.ServiceAccountFile); path != "" {
-		contents, err := os.ReadFile(path)
+		if err := pemfile.CheckPath("service_account_file", path); err != nil {
+			return nil, err
+		}
+		contents, err := readServiceAccountFile(path)
 		if err != nil {
 			return nil, fmt.Errorf("read service account file: %w", err)
 		}
 		return contents, nil
 	}
 	return nil, fmt.Errorf("service account credentials are required")
+}
+
+// readServiceAccountFile opens path non-blocking and verifies the descriptor
+// refers to a bounded regular file before reading, so a FIFO or device cannot
+// hang open or exhaust memory.
+func readServiceAccountFile(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: operator-configured credential path.
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	if info.Size() > maxServiceAccountFileBytes {
+		return nil, fmt.Errorf("%s is larger than 1 MiB", path)
+	}
+	contents, err := io.ReadAll(io.LimitReader(f, maxServiceAccountFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(contents) > maxServiceAccountFileBytes {
+		return nil, fmt.Errorf("%s is larger than 1 MiB", path)
+	}
+	return contents, nil
 }
 
 func decodeServiceAccountBase64(value string) ([]byte, error) {

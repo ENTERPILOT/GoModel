@@ -338,3 +338,49 @@ func TestHTTPClientDoesNotSendTokenAcrossOrigins(t *testing.T) {
 	assert.Equal(t, http.StatusTemporaryRedirect, resp.StatusCode)
 	assert.Nil(t, otherAuth.Load(), "the other origin was contacted")
 }
+
+func TestFindCredentialsRejectsInvalidServiceAccountFiles(t *testing.T) {
+	t.Run("directory", func(t *testing.T) {
+		_, err := FindCredentials(t.Context(), Config{
+			AuthType:           "gcp_service_account",
+			ServiceAccountFile: t.TempDir(),
+		})
+		require.ErrorContains(t, err, "read service account file")
+		require.ErrorContains(t, err, "not a regular file")
+	})
+
+	t.Run("oversized file", func(t *testing.T) {
+		big := filepath.Join(t.TempDir(), "huge-sa.json")
+		require.NoError(t, os.WriteFile(big, make([]byte, maxServiceAccountFileBytes+1), 0o600))
+
+		_, err := FindCredentials(t.Context(), Config{
+			AuthType:           "gcp_service_account",
+			ServiceAccountFile: big,
+		})
+		require.ErrorContains(t, err, "read service account file")
+		require.ErrorContains(t, err, "larger than 1 MiB")
+	})
+
+	t.Run("inline PEM contents rejected without echoing private key", func(t *testing.T) {
+		saJSON := serviceAccountCredentials(t, "https://oauth2.googleapis.com/token")
+		_, err := FindCredentials(t.Context(), Config{
+			AuthType:           "gcp_service_account",
+			ServiceAccountFile: saJSON,
+		})
+		require.ErrorContains(t, err, "service_account_file expects a file path")
+		assert.NotContains(t, err.Error(), "PRIVATE KEY")
+	})
+
+	t.Run("valid regular file", func(t *testing.T) {
+		tokenServer := staticTokenServer(t, "sa-file-token")
+		path := filepath.Join(t.TempDir(), "sa.json")
+		require.NoError(t, os.WriteFile(path, []byte(serviceAccountCredentialsWithProject(t, tokenServer.URL, "file-proj")), 0o600))
+
+		creds, err := FindCredentials(t.Context(), Config{
+			AuthType:           "gcp_service_account",
+			ServiceAccountFile: path,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "file-proj", creds.QuotaProjectID)
+	})
+}

@@ -506,3 +506,167 @@ func TestCredentialsService_RestrictedSaveKeepsStoredSecretsOnTheirProxies(t *te
 		})
 	}
 }
+
+func newVertexSecretsTestService(t *testing.T, store CredentialStore) *CredentialsService {
+	t.Helper()
+	factory := NewProviderFactory()
+	for _, providerType := range []string{"vertex", "gemini"} {
+		factory.Add(Registration{
+			Type: providerType,
+			Discovery: DiscoveryConfig{
+				CredentialFields: []CredentialField{
+					{Name: CredentialFieldAPIKeys},
+					{Name: CredentialFieldBackend, Options: []string{"aistudio", "vertex"}},
+					{Name: CredentialFieldAuthType, Options: []string{"gcp_adc", "gcp_service_account"}},
+					{Name: CredentialFieldVertexProject},
+					{Name: CredentialFieldVertexLocation},
+					{Name: CredentialFieldServiceAccountFile},
+					{Name: CredentialFieldServiceAccountJSON},
+					{Name: CredentialFieldServiceAccountJSONBase64},
+					{Name: CredentialFieldBaseURL, Advanced: true},
+					{Name: CredentialFieldProxyURL, Advanced: true},
+					{Name: CredentialFieldModels, Advanced: true},
+					{Name: CredentialFieldModelsMode, Advanced: true},
+				},
+			},
+			New: func(cfg ProviderConfig, _ ProviderOptions) core.Provider {
+				return &registryMockProvider{name: cfg.Type, modelsResponse: &core.ModelsResponse{
+					Object: "list",
+					Data:   []core.Model{{ID: "gemini-2.5-flash", Object: "model", OwnedBy: cfg.Type}},
+				}}
+			},
+		})
+	}
+	svc, err := NewCredentialsService(t.Context(), factory, NewModelRegistry(), store, nil, config.ResilienceConfig{}, config.NewSecrets())
+	require.NoError(t, err)
+	return svc
+}
+
+func TestCredentialsService_RestrictedServiceAccountFile(t *testing.T) {
+	restrictedCtx := config.RestrictSecretReferences(t.Context())
+
+	t.Run("restricted caller cannot create provider with service_account_file", func(t *testing.T) {
+		store := newFakeCredentialStore()
+		svc := newVertexSecretsTestService(t, store)
+
+		err := svc.Upsert(restrictedCtx, ManagedProviderCredential{
+			Name:               "v",
+			Type:               "vertex",
+			VertexProject:      "proj",
+			VertexLocation:     "us-central1",
+			AuthType:           "gcp_service_account",
+			ServiceAccountFile: "/etc/gcp/sa.json",
+			Enabled:            true,
+		})
+		require.ErrorIs(t, err, ErrServiceAccountFileRestricted)
+		fieldErr, ok := errors.AsType[*CredentialFieldError](err)
+		require.True(t, ok)
+		assert.Equal(t, CredentialFieldServiceAccountFile, fieldErr.Field)
+		assert.NotContains(t, err.Error(), "/etc/gcp/sa.json")
+		_, getErr := store.Get(t.Context(), "v")
+		assert.ErrorIs(t, getErr, ErrCredentialNotFound)
+	})
+
+	t.Run("master key configures service_account_file and restricted caller can keep it without changing destinations", func(t *testing.T) {
+		store := newFakeCredentialStore()
+		svc := newVertexSecretsTestService(t, store)
+
+		base := ManagedProviderCredential{
+			Name:               "v",
+			Type:               "vertex",
+			VertexProject:      "proj",
+			VertexLocation:     "us-central1",
+			AuthType:           "gcp_service_account",
+			ServiceAccountFile: "/etc/gcp/sa.json",
+			Enabled:            true,
+		}
+		require.NoError(t, svc.Upsert(t.Context(), base))
+
+		// Restricted caller keeps the exact stored service_account_file while editing non-destination fields.
+		edited := base
+		edited.Enabled = false
+		edited.ModelsMode = "allowlist"
+		edited.Models = []string{"gemini-2.5-flash"}
+		require.NoError(t, svc.Upsert(restrictedCtx, edited))
+
+		row, err := store.Get(t.Context(), "v")
+		require.NoError(t, err)
+		assert.False(t, row.Enabled)
+		assert.Equal(t, "allowlist", row.ModelsMode)
+		assert.Equal(t, "/etc/gcp/sa.json", row.ServiceAccountFile)
+
+		// Restricted caller cannot change service_account_file to another path.
+		changedPath := edited
+		changedPath.ServiceAccountFile = "/etc/gcp/other.json"
+		err = svc.Upsert(restrictedCtx, changedPath)
+		require.ErrorIs(t, err, ErrServiceAccountFileRestricted)
+		fieldErr, ok := errors.AsType[*CredentialFieldError](err)
+		require.True(t, ok)
+		assert.Equal(t, CredentialFieldServiceAccountFile, fieldErr.Field)
+		assert.NotContains(t, err.Error(), "/etc/gcp/other.json")
+
+		// Restricted caller cannot add or change proxy_url, base_url, type, or backend while keeping service_account_file.
+		repoints := []struct {
+			name   string
+			mutate func(*ManagedProviderCredential)
+		}{
+			{
+				name:   "add proxy_url",
+				mutate: func(c *ManagedProviderCredential) { c.ProxyURL = "http://attacker:3128" },
+			},
+			{
+				name:   "change base_url",
+				mutate: func(c *ManagedProviderCredential) { c.BaseURL = "https://us-central1-aiplatform.googleapis.com" },
+			},
+			{
+				name: "change type",
+				mutate: func(c *ManagedProviderCredential) {
+					c.Type = "gemini"
+					c.Backend = "vertex"
+				},
+			},
+		}
+		for _, tc := range repoints {
+			t.Run(tc.name, func(t *testing.T) {
+				attempt := edited
+				tc.mutate(&attempt)
+				err := svc.Upsert(restrictedCtx, attempt)
+				require.ErrorIs(t, err, config.ErrSecretDestinationRestricted)
+
+				current, getErr := store.Get(t.Context(), "v")
+				require.NoError(t, getErr)
+				assert.Empty(t, current.ProxyURL)
+				assert.Empty(t, current.BaseURL)
+				assert.Equal(t, "vertex", current.Type)
+			})
+		}
+	})
+
+	t.Run("restricted caller cannot drop stored proxy_url or reuse a key proxy while keeping service_account_file", func(t *testing.T) {
+		store := newFakeCredentialStore()
+		svc := newVertexSecretsTestService(t, store)
+
+		stored := ManagedProviderCredential{
+			Name:               "g",
+			Type:               "gemini",
+			Backend:            "vertex",
+			VertexProject:      "proj",
+			VertexLocation:     "us-central1",
+			AuthType:           "gcp_service_account",
+			ServiceAccountFile: "/etc/gcp/sa.json",
+			APIKeys:            []string{"unused-key"},
+			APIKeyProxyURLs:    []string{"http://key-proxy:3128"},
+			ProxyURL:           "http://corp-proxy:3128",
+			Enabled:            true,
+		}
+		require.NoError(t, svc.Upsert(t.Context(), stored))
+
+		droppedProxy := stored
+		droppedProxy.ProxyURL = ""
+		require.ErrorIs(t, svc.Upsert(restrictedCtx, droppedProxy), config.ErrSecretDestinationRestricted)
+
+		movedKeyProxy := stored
+		movedKeyProxy.ProxyURL = "http://key-proxy:3128"
+		require.ErrorIs(t, svc.Upsert(restrictedCtx, movedKeyProxy), config.ErrSecretDestinationRestricted)
+	})
+}

@@ -472,6 +472,7 @@ func (s *CredentialsService) Upsert(ctx context.Context, cred ManagedProviderCre
 		return &CredentialFieldError{Field: "type", Message: "unknown provider type: " + cred.Type}
 	}
 	cred.Name = name
+	cred.ServiceAccountFile = strings.TrimSpace(cred.ServiceAccountFile)
 	// The refresh budget starts here rather than at the model fetch, so time
 	// spent on persistence and notification shortens the fetch instead of
 	// adding to it. Persistence itself still runs on ctx and is not bounded by
@@ -564,7 +565,11 @@ func (s *CredentialsService) apply(ctx context.Context, cred ManagedProviderCred
 	if err != nil {
 		return err
 	}
-	if err := config.CheckSecretDestinations(ctx, CredentialSecretEntity, cred.Name, credentialDestinations(previous, &cred), credentialSecretValues(&cred)); err != nil {
+	if err := checkRestrictedServiceAccountFile(ctx, previous, &cred); err != nil {
+		return err
+	}
+	checkCtx, checkValues := credentialDestinationCheck(ctx, previous, &cred)
+	if err := config.CheckSecretDestinations(checkCtx, CredentialSecretEntity, cred.Name, credentialDestinations(previous, &cred), checkValues); err != nil {
 		return err
 	}
 	kept := credentialSecretValues(previous)
