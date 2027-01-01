@@ -137,8 +137,17 @@ func tryFailover[T any](
 		)
 
 		started := time.Now()
+		release, admissionErr := acquireAttempt(ctx, providerName, qualified)
+		if admissionErr != nil {
+			if !routeAdmissionRejected(admissionErr) {
+				return zero, ExecutionMeta{}, admissionErr
+			}
+			continue
+		}
 		attempts++
-		resp, resolvedProviderType, err := call(selector, providerType, providerName)
+		resp, resolvedProviderType, err := callReserved(release, func() (T, string, error) {
+			return call(selector, providerType, providerName)
+		})
 		recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindFailover, FirstNonEmpty(resolvedProviderType, providerType), providerName, qualified, started, err))
 		if err == nil {
 			slog.Info("failover model attempt succeeded",
@@ -207,6 +216,9 @@ func executeWithFailover[T any](
 	if err == nil {
 		return resp, ExecutionMeta{ProviderType: resolvedProviderType, ProviderName: resolvedProviderName}, nil
 	}
+	if stopsFailover(err) {
+		return resp, ExecutionMeta{}, err
+	}
 	return tryFailover(ctx, o, workflow, model, provider, err, checkBudget, eligible, failoverFn)
 }
 
@@ -230,6 +242,12 @@ func executeTranslatedWithFailover[Req any, Resp any](
 				recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindPrimary, ProviderTypeFromWorkflow(workflow), ProviderNameFromWorkflow(workflow), currentSelectorForWorkflow(workflow, model, provider), started, saturated))
 				return zero, "", "", saturated
 			}
+			release, err := acquireAttempt(ctx, ProviderNameFromWorkflow(workflow), currentSelectorForWorkflow(workflow, model, provider))
+			if err != nil {
+				recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindPrimary, ProviderTypeFromWorkflow(workflow), ProviderNameFromWorkflow(workflow), currentSelectorForWorkflow(workflow, model, provider), started, err))
+				return zero, "", "", err
+			}
+			defer release()
 			resp, responseProvider, err := call(ctx, req, ProviderNameFromWorkflow(workflow))
 			attemptProviderType := ResponseProviderType(ProviderTypeFromWorkflow(workflow), responseProvider)
 			recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindPrimary, attemptProviderType, ProviderNameFromWorkflow(workflow), currentSelectorForWorkflow(workflow, model, provider), started, err))
@@ -271,6 +289,9 @@ func tryFailoverStream(
 	primaryErr error,
 	call func(selector core.ModelSelector, providerType, providerName string) (io.ReadCloser, string, string, error),
 ) (io.ReadCloser, ExecutionMeta, error) {
+	if stopsFailover(primaryErr) {
+		return nil, ExecutionMeta{}, primaryErr
+	}
 	// See tryFailoverResponse: never sweep failover targets once the context is
 	// done, or the doomed attempts pollute healthy providers' circuit breakers.
 	if ctx.Err() != nil {
@@ -323,8 +344,17 @@ func tryFailoverStream(
 		)
 
 		started := time.Now()
+		release, admissionErr := acquireAttempt(ctx, providerName, qualified)
+		if admissionErr != nil {
+			if !routeAdmissionRejected(admissionErr) {
+				return nil, ExecutionMeta{}, admissionErr
+			}
+			continue
+		}
 		attempts++
-		stream, resolvedProviderType, usageModel, err := call(selector, providerType, providerName)
+		stream, resolvedProviderType, usageModel, err := callReservedStream(release, func() (io.ReadCloser, string, string, error) {
+			return call(selector, providerType, providerName)
+		})
 		recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindFailover, FirstNonEmpty(resolvedProviderType, providerType), providerName, qualified, started, err))
 		if err == nil {
 			slog.Info("failover stream attempt succeeded",
@@ -348,6 +378,14 @@ func tryFailoverStream(
 	return nil, ExecutionMeta{}, lastErr
 }
 
+// passthroughAnswer pairs a native response with the exact selector that
+// answered it. The selector travels with the response because rebuilding it
+// from the qualified model string is lossy for providerless IDs containing "/".
+type passthroughAnswer struct {
+	resp     *core.PassthroughResponse
+	selector core.ModelSelector
+}
+
 // PassthroughCall sends one native request to selector's provider. Provider
 // error statuses must come back as errors so the failover policy can judge
 // them.
@@ -366,12 +404,8 @@ func (o *InferenceOrchestrator) ExecutePassthroughWithFailover(ctx context.Conte
 	if workflow != nil && workflow.Resolution != nil {
 		primary = workflow.Resolution.ResolvedSelector
 	}
-	type answer struct {
-		resp     *core.PassthroughResponse
-		selector core.ModelSelector
-	}
 	result, meta, err := executeWithFailoverResponse(ctx, o, workflow, primary.Model, primary.Provider,
-		func() (answer, string, string, error) {
+		func() (passthroughAnswer, string, string, error) {
 			started := time.Now()
 			providerType, providerName := ProviderTypeFromWorkflow(workflow), ProviderNameFromWorkflow(workflow)
 			qualified := primary.QualifiedModel()
@@ -379,24 +413,32 @@ func (o *InferenceOrchestrator) ExecutePassthroughWithFailover(ctx context.Conte
 			// stored 429 becomes the primary failure that starts the sweep.
 			if saturated := core.PrimaryRouteSaturated(ctx); saturated != nil {
 				recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindPrimary, providerType, providerName, qualified, started, saturated))
-				return answer{}, "", "", saturated
+				return passthroughAnswer{}, "", "", saturated
 			}
-			resp, err := call(ctx, primary, providerType, providerName)
+			release, err := acquireAttempt(ctx, providerName, qualified)
+			if err != nil {
+				recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindPrimary, providerType, providerName, qualified, started, err))
+				return passthroughAnswer{}, "", "", err
+			}
+			resp, _, err := callReserved(release, func() (*core.PassthroughResponse, string, error) {
+				resp, err := call(ctx, primary, providerType, providerName)
+				return resp, providerType, err
+			})
 			recordProviderAttempt(ctx, providerAttemptFromResult(AttemptKindPrimary, providerType, providerName, qualified, started, err))
 			if err != nil {
-				return answer{}, "", "", err
+				return passthroughAnswer{}, "", "", err
 			}
-			return answer{resp: resp, selector: primary}, providerType, providerName, nil
+			return passthroughAnswer{resp: resp, selector: primary}, providerType, providerName, nil
 		},
 		eligible,
-		func(selector core.ModelSelector, providerType, providerName string) (answer, string, error) {
+		func(selector core.ModelSelector, providerType, providerName string) (passthroughAnswer, string, error) {
 			// A failover target gets a different body, so it must not reuse
 			// the client's idempotency key.
 			resp, err := call(core.WithIdempotencyKey(ctx, ""), selector, providerType, providerName)
 			if err != nil {
-				return answer{}, "", err
+				return passthroughAnswer{}, "", err
 			}
-			return answer{resp: resp, selector: selector}, providerType, nil
+			return passthroughAnswer{resp: resp, selector: selector}, providerType, nil
 		},
 	)
 	return result.resp, result.selector, meta, err
