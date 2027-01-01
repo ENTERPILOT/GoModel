@@ -45,11 +45,12 @@ func TestChatCompletion_MapsExplicitReasoningEffort(t *testing.T) {
 		effort string
 		want   string
 	}{
+		{name: "none passes through", effort: "none", want: "none"},
+		{name: "minimal downgrades", effort: "minimal", want: "low"},
 		{name: "low passes through", effort: "low", want: "low"},
-		{name: "medium downgrades", effort: "medium", want: "low"},
-		{name: "none becomes low", effort: "none", want: "low"},
+		{name: "medium passes through", effort: "medium", want: "medium"},
 		{name: "high passes through", effort: "high", want: "high"},
-		{name: "xhigh maps to max", effort: "xhigh", want: "max"},
+		{name: "xhigh passes through", effort: "xhigh", want: "xhigh"},
 		{name: "max passes through", effort: "MAX", want: "max"},
 		{name: "unknown level passes through", effort: "turbo", want: "turbo"},
 	}
@@ -70,19 +71,36 @@ func TestChatCompletion_MapsExplicitReasoningEffort(t *testing.T) {
 }
 
 func TestChatCompletion_KeepsClientSuppliedFlatReasoningEffort(t *testing.T) {
-	server, capture := chatServer(t)
+	tests := []struct {
+		name string
+		flat string
+		want string
+	}{
+		{name: "max passes through", flat: `"max"`, want: "max"},
+		{name: "none passes through", flat: `"none"`, want: "none"},
+		{name: "minimal downgrades", flat: `"minimal"`, want: "low"},
+		{name: "low passes through", flat: `"low"`, want: "low"},
+		{name: "medium passes through", flat: `"medium"`, want: "medium"},
+		{name: "high passes through", flat: `"high"`, want: "high"},
+		{name: "xhigh passes through", flat: `"xhigh"`, want: "xhigh"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server, capture := chatServer(t)
 
-	extra, err := core.MergeUnknownJSONFields(core.UnknownJSONFields{}, map[string]json.RawMessage{
-		"reasoning_effort": json.RawMessage(`"max"`),
-	})
-	require.NoError(t, err)
-	_, err = newTestProvider(server.URL, server.Client()).ChatCompletion(context.Background(), &core.ChatRequest{
-		Model:       "ox-alpha-free",
-		Messages:    []core.Message{{Role: "user", Content: "hi"}},
-		ExtraFields: extra,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, "max", capture.Last(t).JSON(t)["reasoning_effort"])
+			extra, err := core.MergeUnknownJSONFields(core.UnknownJSONFields{}, map[string]json.RawMessage{
+				"reasoning_effort": json.RawMessage(tt.flat),
+			})
+			require.NoError(t, err)
+			_, err = newTestProvider(server.URL, server.Client()).ChatCompletion(context.Background(), &core.ChatRequest{
+				Model:       "ox-alpha-free",
+				Messages:    []core.Message{{Role: "user", Content: "hi"}},
+				ExtraFields: extra,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, capture.Last(t).JSON(t)["reasoning_effort"])
+		})
+	}
 }
 
 // TestChatCompletion_NestedReasoningWinsOverFlatField pins the precedence a
@@ -102,6 +120,25 @@ func TestChatCompletion_NestedReasoningWinsOverFlatField(t *testing.T) {
 		Model:       "ox-alpha-free",
 		Messages:    []core.Message{{Role: "user", Content: "hi"}},
 		Reasoning:   &core.Reasoning{Effort: "medium"},
+		ExtraFields: extra,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "medium", capture.Last(t).JSON(t)["reasoning_effort"])
+}
+
+// A flat "minimal" is normalized even when default injection is disabled:
+// turning the injection off must not resurrect the nested/flat split.
+func TestChatCompletion_FlatMinimalNormalizedWhenDefaultDisabled(t *testing.T) {
+	t.Setenv(defaultReasoningEffortEnvVar, "none")
+
+	server, capture := chatServer(t)
+	extra, err := core.MergeUnknownJSONFields(core.UnknownJSONFields{}, map[string]json.RawMessage{
+		"reasoning_effort": json.RawMessage(`"minimal"`),
+	})
+	require.NoError(t, err)
+	_, err = newTestProvider(server.URL, server.Client()).ChatCompletion(context.Background(), &core.ChatRequest{
+		Model:       "ox-alpha-free",
+		Messages:    []core.Message{{Role: "user", Content: "hi"}},
 		ExtraFields: extra,
 	})
 	require.NoError(t, err)
@@ -134,6 +171,90 @@ func TestChatCompletion_DefaultReasoningEffortDisabled(t *testing.T) {
 			assert.NotContains(t, capture.Last(t).JSON(t), "reasoning_effort", "want absent when injection is disabled")
 		})
 	}
+}
+
+func TestChatCompletion_NoneCeilingSendsNone(t *testing.T) {
+	tests := []struct {
+		name      string
+		reasoning *core.Reasoning
+	}{
+		{name: "injected default"},
+		{name: "explicit none", reasoning: &core.Reasoning{Effort: "none"}},
+		{name: "explicit max", reasoning: &core.Reasoning{Effort: "max"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(defaultReasoningEffortEnvVar, "max")
+			server, capture := chatServer(t)
+			ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: "none"})
+
+			_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, &core.ChatRequest{
+				Model:     "ox-alpha-free",
+				Messages:  []core.Message{{Role: "user", Content: "hi"}},
+				Reasoning: tt.reasoning,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, "none", capture.Last(t).JSON(t)["reasoning_effort"])
+		})
+	}
+}
+
+func TestChatCompletion_FlatUnknownAboveCeilingIsLowered(t *testing.T) {
+	server, capture := chatServer(t)
+	ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: "high"})
+	req := &core.ChatRequest{
+		Model:    "ox-alpha-free",
+		Messages: []core.Message{{Role: "user", Content: "hi"}},
+		ExtraFields: core.UnknownJSONFieldsFromMap(map[string]json.RawMessage{
+			"reasoning_effort": json.RawMessage(`"turbo"`),
+		}),
+	}
+
+	_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, "high", capture.Last(t).JSON(t)["reasoning_effort"])
+}
+
+func TestChatCompletion_MinimalCeilingSendsNone(t *testing.T) {
+	tests := []struct {
+		name      string
+		reasoning *core.Reasoning
+	}{
+		{name: "injected default"},
+		{name: "explicit none", reasoning: &core.Reasoning{Effort: "none"}},
+		{name: "explicit minimal", reasoning: &core.Reasoning{Effort: "minimal"}},
+		{name: "explicit low", reasoning: &core.Reasoning{Effort: "low"}},
+		{name: "explicit max", reasoning: &core.Reasoning{Effort: "max"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server, capture := chatServer(t)
+			ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: " MINIMAL "})
+
+			_, err := newTestProvider(server.URL, server.Client()).ChatCompletion(ctx, &core.ChatRequest{
+				Model:     "ox-alpha-free",
+				Messages:  []core.Message{{Role: "user", Content: "hi"}},
+				Reasoning: tt.reasoning,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, "none", capture.Last(t).JSON(t)["reasoning_effort"])
+		})
+	}
+}
+
+func TestStreamChatCompletion_MinimalCeilingSendsNone(t *testing.T) {
+	server, capture := providertest.SSEServer(t, "data: [DONE]\n\n")
+	ctx := core.WithRequestCeilings(context.Background(), core.RequestCeilings{ReasoningEffort: "minimal"})
+
+	stream, err := newTestProvider(server.URL, server.Client()).StreamChatCompletion(ctx, &core.ChatRequest{
+		Model:    "ox-alpha-free",
+		Messages: []core.Message{{Role: "user", Content: "hi"}},
+	})
+	require.NoError(t, err)
+	_, err = io.ReadAll(stream)
+	require.NoError(t, err)
+	require.NoError(t, stream.Close())
+	assert.Equal(t, "none", capture.Last(t).JSON(t)["reasoning_effort"])
 }
 
 func TestStreamChatCompletion_InjectsDefaultReasoningEffort(t *testing.T) {
@@ -197,7 +318,7 @@ func TestLoadDefaultReasoningEffort(t *testing.T) {
 		want string
 	}{
 		{name: "unset uses default", env: "", want: "low"},
-		{name: "override normalized", env: " XHIGH ", want: "max"},
+		{name: "override normalized", env: " XHIGH ", want: "xhigh"},
 		{name: "none disables", env: "none", want: ""},
 		{name: "off disables", env: "off", want: ""},
 	}

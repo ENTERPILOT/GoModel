@@ -299,12 +299,17 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   `[1m]` an die Modell-ID an, führe sie in `XIAOMI_MODELS` auf und setze
   `XIAOMI_MODELS_MODE=merge`.
 - **OpenCode Go (OpenCode Zen)** – routet pro Modell: Die meisten Modelle verwenden
-  `/chat/completions` im OpenAI-Stil, während reine `/messages`-Modelle (standardmäßig
-  `qwen3.7-max`, überschreibbar mit `OPENCODE_GO_MESSAGES_MODELS`) an den Anthropic-nativen
+  `/chat/completions` im OpenAI-Stil, während zu `/messages` geroutete Modelle (standardmäßig
+  `claude-*` plus `qwen3.7-max`, überschreibbar mit `OPENCODE_GO_MESSAGES_MODELS`) an den Anthropic-nativen
   Endpunkt gesendet werden. Chat-Requests ohne Reasoning-Parameter erhalten
   `reasoning_effort: "low"`, weil manche Modelle immer denken und Requests ablehnen, in denen er
   fehlt (überschreibbar mit `OPENCODE_GO_DEFAULT_REASONING_EFFORT`). Setze
-  `OPENCODE_GO_API_KEY`; die Base-URL ist standardmäßig `https://opencode.ai/zen/go/v1`.
+  `OPENCODE_GO_API_KEY`; die Base-URL ist standardmäßig
+  `https://opencode.ai/zen/go/v1`. Passthrough erfordert ein ausdrückliches
+  Opt-in, indem `opencode_go` zu `ENABLED_PASSTHROUGH_PROVIDERS` hinzugefügt
+  wird. Der OpenAI- oder Anthropic-Client wird anhand des Endpunktpfads
+  (`/chat/completions` oder `/messages`) gewählt; Credential-Header des
+  Aufrufers werden nie weitergeleitet.
 - **ChatGPT-Abonnement** – wird über das Kontingent des ChatGPT-Plans abgerechnet statt über
   API-Guthaben. Der Upstream bedient nur `/v1/responses`; Chat Completions werden in
   Responses-Aufrufe übersetzt. Der Upstream akzeptiert nur eine strikte
@@ -454,8 +459,8 @@ Bei diesen Providern stoßen die meisten Benutzer auf Schwierigkeiten:
 - **Xiaomi MiMo** – standardmäßig aktivierter Thinking-Modus, ein Kontext-Suffix `[1m]` sowie
   TTS/ASR, die über Chat Completions statt über native Audio-Endpunkte laufen.
 - **OpenCode Go** – OpenCode Zen verteilt Modelle auf `/chat/completions` im OpenAI-Stil und
-  Anthropic-natives `/messages`; GoModel routet pro Modell (die Menge der reinen
-  `/messages`-Modelle wird manuell gepflegt, Standard `qwen3.7-max`).
+  Anthropic-natives `/messages`; GoModel routet pro Modell (die Menge der
+  `/messages`-Modelle wird manuell gepflegt, Standard `claude-*` plus `qwen3.7-max`).
 - **ChatGPT-Abonnement** – ein reiner Responses-Upstream mit einer strikten Parameter-Allowlist,
   der genutzt wird, um GoModel zwischen Codex und einen ChatGPT-Plan zu setzen.
 - **GitHub Copilot** – ein Token beschaffen, Endpunkte für Business und Enterprise und das Routing

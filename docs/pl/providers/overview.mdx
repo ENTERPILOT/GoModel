@@ -252,14 +252,18 @@ przez providera upstream.
   audio chat-completions MiMo), a także bezpośrednio przez chat completions; aby
   uzyskać kontekst 1M, dopisz `[1m]` do ID modelu, dodaj je do `XIAOMI_MODELS`
   i ustaw `XIAOMI_MODELS_MODE=merge`.
-- **OpenCode Go (OpenCode Zen)** – routing per model: większość modeli używa
-  `/chat/completions` w stylu OpenAI, a modele obsługujące wyłącznie `/messages`
-  (domyślnie `qwen3.7-max`, nadpisz przez `OPENCODE_GO_MESSAGES_MODELS`) są
+- **OpenCode Go (OpenCode Zen)** – routing per model dla requestów Chat i Responses: większość modeli używa
+  `/chat/completions` w stylu OpenAI, a modele kierowane do `/messages`
+  (domyślnie `claude-*` plus `qwen3.7-max`, nadpisz przez `OPENCODE_GO_MESSAGES_MODELS`) są
   wysyłane do natywnego endpointu Anthropic. Do requestów chat bez parametru
   reasoning wstrzykiwane jest `reasoning_effort: "low"`, bo niektóre modele
   zawsze myślą i odrzucają requesty, które go pomijają (nadpisz przez
   `OPENCODE_GO_DEFAULT_REASONING_EFFORT`). Ustaw `OPENCODE_GO_API_KEY`; base URL
-  domyślnie to `https://opencode.ai/zen/go/v1`.
+  domyślnie to `https://opencode.ai/zen/go/v1`. Passthrough wymaga jawnego
+  włączenia przez dodanie `opencode_go` do
+  `ENABLED_PASSTHROUGH_PROVIDERS`; klient OpenAI lub Anthropic jest wybierany
+  według ścieżki endpointu (`/chat/completions` albo `/messages`), a nagłówki z
+  poświadczeniami klienta nigdy nie są przekazywane.
 - **Subskrypcja ChatGPT** – rozliczana z limitu planu ChatGPT, a nie z kredytów
   API. Upstream obsługuje wyłącznie `/v1/responses`; chat completions są
   tłumaczone na wywołania Responses. Upstream akceptuje ścisłą listę
@@ -429,8 +433,8 @@ To providerzy, z którymi użytkownicy najczęściej mają problemy:
   TTS/ASR działające przez chat completions zamiast natywnych endpointów audio.
 - **OpenCode Go** – OpenCode Zen dzieli modele między `/chat/completions` w stylu
   OpenAI i natywne dla Anthropic `/messages`; GoModel kieruje requesty per model
-  (zestaw modeli obsługujących wyłącznie `/messages` jest utrzymywany ręcznie,
-  domyślnie `qwen3.7-max`).
+  (zestaw modeli `/messages` jest utrzymywany ręcznie,
+  domyślnie `claude-*` plus `qwen3.7-max`).
 - **Subskrypcja ChatGPT** – upstream obsługujący wyłącznie Responses, ze ścisłą
   listą dozwolonych parametrów, używany do postawienia GoModel między Codexem a
   planem ChatGPT.

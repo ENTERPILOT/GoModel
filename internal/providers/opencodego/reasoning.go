@@ -9,74 +9,66 @@ import (
 
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/providers"
+	"github.com/enterpilot/gomodel/internal/providers/anthropic"
 	"github.com/enterpilot/gomodel/internal/requestparams"
 )
 
-// defaultReasoningEffortEnvVar names the override for the reasoning effort
-// injected when a client sends no reasoning parameter at all.
+// defaultReasoningEffortEnvVar names the no-reasoning injection override.
 const defaultReasoningEffortEnvVar = "OPENCODE_GO_DEFAULT_REASONING_EFFORT"
 
-// defaultReasoningEffort is injected when the client omits reasoning. Some
-// OpenCode Zen models always think and reject a request that leaves the
-// parameter out ("This model always engages in thinking and cannot be
-// disabled; please use low, high, or max"), so an absent parameter must not
-// read as "thinking off". "low" is the cheapest level those models accept;
-// raise it with OPENCODE_GO_DEFAULT_REASONING_EFFORT. Models that ignore the
-// parameter are unaffected.
+// defaultReasoningEffort is injected when reasoning is omitted, because
+// always-think models reject an absent parameter; raise via env override.
 const defaultReasoningEffort = "low"
 
-// adaptChatRequest returns the AdaptChatRequest hook for OpenCode Zen's
-// /chat/completions dialect. It maps GoModel's nested reasoning shape onto the
-// top-level "reasoning_effort" string the upstream documents, and fills in
-// defaultEffort when the client asked for no reasoning at all. An empty
-// defaultEffort disables injection.
+// adaptChatRequest maps nested reasoning onto flat reasoning_effort and
+// injects defaultEffort when no reasoning was sent (empty disables).
 func adaptChatRequest(defaultEffort string) func(*core.ChatRequest) (*core.ChatRequest, error) {
 	return func(req *core.ChatRequest) (*core.ChatRequest, error) {
 		if req == nil {
 			return req, nil
 		}
-		// GoModel's nested reasoning.effort is the canonical field: as with
-		// every other provider using AdaptReasoningEffortRequest, it wins over
-		// a flat reasoning_effort the client sent alongside it.
+		// Nested reasoning.effort is canonical and wins over flat.
 		if req.Reasoning != nil && strings.TrimSpace(req.Reasoning.Effort) != "" {
 			return providers.AdaptReasoningEffortRequest(req, normalizeReasoningEffort(req.Reasoning.Effort))
 		}
-		// Nothing canonical to map: a client that speaks the flat wire shape
-		// asked for reasoning too, so the default must not overwrite it.
-		if defaultEffort == "" || req.ExtraFields.Lookup("reasoning_effort") != nil {
+		// Flat reasoning still maps once; disabling injection must not
+		// resurrect the nested/flat split.
+		if raw := req.ExtraFields.Lookup("reasoning_effort"); raw != nil {
+			var flat string
+			if json.Unmarshal(raw, &flat) != nil {
+				return req, nil
+			}
+			normalized := normalizeReasoningEffort(flat)
+			if normalized == flat {
+				return req, nil
+			}
+			return providers.AdaptReasoningEffortRequest(req, normalized)
+		}
+		if defaultEffort == "" {
 			return req, nil
 		}
 		return providers.AdaptReasoningEffortRequest(req, defaultEffort)
 	}
 }
 
-// normalizeReasoningEffort maps GoModel's effort levels onto the low/high/max
-// set OpenCode Zen accepts, downgrading the levels it does not know to their
-// nearest supported equivalent. "none" becomes "low" because the models that
-// enforce this cannot turn thinking off. Values outside GoModel's vocabulary
-// pass through for the upstream to judge.
+// normalizeReasoningEffort passes levels through except minimal -> low,
+// because upstream has no word for it; none stays none.
 func normalizeReasoningEffort(effort string) string {
 	normalized := strings.ToLower(strings.TrimSpace(effort))
 	switch normalized {
-	case "none", "minimal", "low", "medium":
+	case "minimal":
 		return "low"
-	case "xhigh", "max":
-		return "max"
 	default:
 		return normalized
 	}
 }
 
-// effortLevels are the levels OpenCode Zen accepts, in ascending order.
-var effortLevels = []string{"low", "high", "max"}
+const adapterEffortFloor = "low"
 
-// withinEffortCeiling keeps the effort this adapter sends within the effort
-// ceiling of the caller's policy. The gateway lowers the client's effort, but
-// the adapter then injects defaultEffort into a request that set none and
-// rounds levels it does not know to its own (xhigh becomes max). When that
-// would exceed the ceiling, the request gets the highest accepted level at or
-// below it; "low" when the ceiling is below every level, since the models
-// that need the parameter cannot think less.
+// effortLevels are accepted upstream levels in gateway effort order.
+var effortLevels = []string{"none", "low", "medium", "high", "xhigh", "max"}
+
+// withinEffortCeiling clamps the sent effort to the policy ceiling.
 func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffort string) *core.ChatRequest {
 	ceiling := core.RequestCeilingsFromContext(ctx).ReasoningEffort
 	if req == nil || ceiling == "" {
@@ -84,7 +76,19 @@ func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffo
 	}
 	sent := upstreamEffort(req, defaultEffort)
 	limit := requestparams.EffortRank(ceiling)
-	if sent == "" || (requestparams.EffortRank(sent) >= 0 && requestparams.EffortRank(sent) <= limit) {
+	if limit < 0 {
+		return req
+	}
+	if sent == "" {
+		return req
+	}
+	rank := requestparams.EffortRank(sent)
+	if rank >= 0 && rank <= limit {
+		// An explicit none within a none ceiling still floors for
+		// always-think models; every other within-ceiling request is kept.
+		if sent == "none" && limit == 0 && anthropic.AlwaysThinks(bareModelID(req.Model)) {
+			return chatRequestWithEffort(req, adapterEffortFloor)
+		}
 		return req
 	}
 	within := effortLevels[0]
@@ -93,14 +97,28 @@ func withinEffortCeiling(ctx context.Context, req *core.ChatRequest, defaultEffo
 			within = level
 		}
 	}
+	// A clamped none cannot stop an always-think model; the floor is
+	// then the lowest accepted level.
+	if anthropic.AlwaysThinks(bareModelID(req.Model)) && within == "none" {
+		within = adapterEffortFloor
+	}
+	return chatRequestWithEffort(req, within)
+}
+
+func chatRequestWithEffort(req *core.ChatRequest, effort string) *core.ChatRequest {
 	adapted := *req
-	adapted.Reasoning = &core.Reasoning{Effort: within}
+	if req.Reasoning != nil {
+		reasoning := *req.Reasoning
+		reasoning.Effort = effort
+		adapted.Reasoning = &reasoning
+	} else {
+		adapted.Reasoning = &core.Reasoning{Effort: effort}
+	}
 	adapted.ExtraFields = req.ExtraFields.Without("reasoning_effort")
 	return &adapted
 }
 
-// upstreamEffort is the effort adaptChatRequest sends for req, or "" when it
-// sends none.
+// upstreamEffort ranks the raw effort adaptChatRequest will send.
 func upstreamEffort(req *core.ChatRequest, defaultEffort string) string {
 	if req.Reasoning != nil && strings.TrimSpace(req.Reasoning.Effort) != "" {
 		return normalizeReasoningEffort(req.Reasoning.Effort)
@@ -110,14 +128,12 @@ func upstreamEffort(req *core.ChatRequest, defaultEffort string) string {
 		if json.Unmarshal(raw, &flat) != nil {
 			return "?"
 		}
-		return flat
+		return normalizeReasoningEffort(flat)
 	}
 	return defaultEffort
 }
 
-// loadDefaultReasoningEffort resolves the effort injected for requests without
-// reasoning, honoring OPENCODE_GO_DEFAULT_REASONING_EFFORT. "none" and "off"
-// disable injection for operators whose upstream models reject the parameter.
+// loadDefaultReasoningEffort resolves the injection override; none/off disable.
 func loadDefaultReasoningEffort() string {
 	override := strings.TrimSpace(os.Getenv(defaultReasoningEffortEnvVar))
 	if override == "" {

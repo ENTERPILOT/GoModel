@@ -322,13 +322,17 @@ support, not every individual model capability exposed by an upstream provider.
   completions; for 1M context append `[1m]` to the model ID, list it in
   `XIAOMI_MODELS`, and set `XIAOMI_MODELS_MODE=merge`.
 - **OpenCode Go (OpenCode Zen)** — routes per model: most models use
-  OpenAI-style `/chat/completions`, while `/messages`-only models (default
-  `qwen3.7-max`, override with `OPENCODE_GO_MESSAGES_MODELS`) are sent to the
+  OpenAI-style `/chat/completions`, while models routed to `/messages` (default
+  `claude-*` plus `qwen3.7-max`, override with `OPENCODE_GO_MESSAGES_MODELS`) are sent to the
   Anthropic-native endpoint. Chat requests without a reasoning parameter get
   `reasoning_effort: "low"` injected, because some models always think and
   reject requests that omit it (override with
   `OPENCODE_GO_DEFAULT_REASONING_EFFORT`). Set `OPENCODE_GO_API_KEY`; the base
-  URL defaults to `https://opencode.ai/zen/go/v1`.
+  URL defaults to `https://opencode.ai/zen/go/v1`. Passthrough requires
+  explicit opt-in by adding `opencode_go` to
+  `ENABLED_PASSTHROUGH_PROVIDERS`; it selects the OpenAI or Anthropic client by
+  endpoint path (`/chat/completions` or `/messages`), and never forwards caller
+  credential headers.
 - **ChatGPT subscription** — billed against the ChatGPT plan's quota rather
   than API credit. The upstream serves `/v1/responses` only; chat completions
   are translated to Responses calls. The upstream accepts a strict
@@ -490,7 +494,7 @@ These are the providers most users hit friction on:
   TTS/ASR that run through chat completions rather than native audio endpoints.
 - **OpenCode Go** — OpenCode Zen splits models across OpenAI-style
   `/chat/completions` and Anthropic-native `/messages`; GoModel routes per model
-  (the `/messages`-only set is maintained manually, default `qwen3.7-max`).
+  (the `/messages` set is maintained manually, default `claude-*` plus `qwen3.7-max`).
 - **ChatGPT subscription** — a Responses-only upstream with a strict parameter
   allowlist, used to put GoModel between Codex and a ChatGPT plan.
 - **GitHub Copilot** — getting a token, Business and Enterprise endpoints,

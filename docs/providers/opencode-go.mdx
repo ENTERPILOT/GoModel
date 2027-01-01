@@ -58,13 +58,26 @@ auth) and a few models only on the Anthropic-native `/messages` endpoint
   one consistent surface regardless of which model they pick — whether they call
   `/v1/chat/completions` or `/v1/messages`.
 
-The set of `/messages`-only models is currently maintained manually (default:
-`qwen3.7-max`) because OpenCode Zen does not yet expose per-model endpoint
-metadata. Override it when needed:
+By default this covers every Claude generation (`claude-*`) plus `qwen3.7-max`;
+upstream serves the latter only on `/messages`, while Claude takes the native
+Messages dialect as the documented route for the family.
+
+The set of `/messages` models is currently maintained manually (default:
+`claude-*` plus `qwen3.7-max`) because OpenCode Zen does not yet expose
+per-model endpoint metadata. Override it when needed:
 
 ```bash
-OPENCODE_GO_MESSAGES_MODELS=qwen3.7-max
+OPENCODE_GO_MESSAGES_MODELS=qwen3.7-max,claude-*
 ```
+
+Note that this example replaces the default set, so `claude-*` returns to the
+chat shape unless it is listed too. An empty override keeps the default.
+
+Entries are exact model ids (namespaced ids such as `vendor/model-x` match
+in full), or globs when they contain a `path.Match` metacharacter (`*`, `?`,
+or `[`); patterns are tried against the full id first, then the bare id.
+An entry that is not a valid pattern is dropped with a warning, and an
+override whose every entry is dropped falls back to the default set.
 
 <Note>
   This manual split is temporary and will be replaced by metadata-driven routing
@@ -92,11 +105,33 @@ when present, `gomodel` otherwise) and a `gomodel/<version>` User-Agent, as
 the upstream [usage guidelines](https://opencode.ai/docs/go/#where-can-i-use-it)
 require.
 
+Explicit `x-opencode-session` and `x-opencode-client` headers marked
+do-not-pass are removed at the provider boundary, including on passthrough
+requests.
+
 Disable session forwarding only if upstream asks you to:
 
 ```bash
 OPENCODE_GO_SESSION_HEADER=false
 ```
+
+## Passthrough
+
+OpenCode Go passthrough is available through `/p/opencode_go/...`, but it is
+not enabled in the default passthrough allowlist. Add `opencode_go` to
+`ENABLED_PASSTHROUGH_PROVIDERS` to enable it:
+
+```bash
+ENABLED_PASSTHROUGH_PROVIDERS=openai,anthropic,opencode_go
+```
+
+This setting replaces the default allowlist, so include every provider that
+should keep passthrough access. GoModel selects the OpenAI or Anthropic client
+from the requested endpoint (`/chat/completions` versus `/messages`), not from
+the model in the body. Caller-supplied credential headers, including
+`Authorization`, `X-Api-Key`, and `Cookie`, are removed at the provider
+boundary; GoModel adds the configured OpenCode Go credential for the selected
+endpoint.
 
 ## Reasoning
 
@@ -118,24 +153,36 @@ OPENCODE_GO_DEFAULT_REASONING_EFFORT=high
 Set it to `none` (or `off`) to inject nothing and forward requests untouched.
 
 Clients keep control when they ask for reasoning themselves: nothing is injected
-over an explicit `reasoning.effort` or a top-level `reasoning_effort`. GoModel's
-recognized effort levels are mapped to their nearest equivalent in the low /
-high / max set OpenCode Zen accepts:
+over an explicit `reasoning.effort` or a top-level `reasoning_effort`. Both
+shapes go through the same mapping. OpenCode Zen's `/chat/completions` shape
+accepts every level GoModel knows as-is — measured live on DeepSeek, GLM and
+Kimi — so nothing is downgraded; the one exception is `minimal`, which has no
+upstream word for "almost off" and stays at `low`. An explicit `none` is the
+client's thinking-off and is forwarded as `none`, so a per-model pin actually
+disables reasoning on models that accept it instead of thinking at `low`.
+Models that always think answer their own error, which virtual-model failover
+sweeps to the next leg:
 
 | Requested effort         | Sent upstream |
 | ------------------------ | ------------- |
-| `none`, `minimal`, `low` | `low`         |
-| `medium`                 | `low`         |
-| `high`                   | `high`        |
-| `xhigh`, `max`           | `max`         |
+| `none`                   | `none`        |
+| `minimal`                | `low`         |
+| `low`, `medium`, `high`, `xhigh`, `max` | unchanged |
 
-Any other value (`turbo`, say) is forwarded unchanged for the upstream to judge.
+Any other value (`turbo`, say) is forwarded without capability mapping (trimmed and lowercased) for the upstream to judge;
+only a policy ceiling rewrites it, to the highest accepted level at or below
+that ceiling.
 `reasoning.effort` is GoModel's canonical field, so a request that sets both it
 and a top-level `reasoning_effort` is sent with the mapped `reasoning.effort` —
 the same precedence every other GoModel provider applies.
 
-Models routed to `/messages` use the Anthropic thinking dialect instead and are
-not affected by this mapping.
+For requests that supply effort under a ceiling that clamps to `none`, models
+that can stop thinking keep `none`. Models that always think are the exception:
+GoModel sends their lowest accepted effort, `low`, rather than an unsupported
+disabled state. Requests that omit effort stay effort-free on `/messages`
+(no thinking block is sent, unless `reasoning.summary` is also requested on a
+model that thinks by default or always thinks); an explicit `max` under a
+`none` ceiling becomes adaptive thinking at `low` for those models.
 
 ## DeepSeek models
 
