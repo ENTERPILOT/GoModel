@@ -169,6 +169,7 @@ test("an unavailable schema falls back to sending every field", () => {
   assert.equal(body.vertex_project, "my-project");
   assert.equal(body.api_version, "");
   assert.equal("session_sticky_keys" in body, false);
+  assert.equal("model_filter" in body, false);
 });
 
 test("an empty schema does not advertise session-sticky keys", () => {
@@ -318,6 +319,107 @@ test("providerCredentialFormFields splits a schema into primary and advanced", (
   assert.equal(advanced[1].control, "checkbox");
 });
 
+test("model_filter editor round-trips pattern lists and price cap", () => {
+  const schema = {
+    ...OPENAI_SCHEMA,
+    fields: [...OPENAI_SCHEMA.fields, { name: "model_filter", required: false, advanced: true }],
+  };
+  const form = providerCredentialRowToForm({
+    model_filter: {
+      include: ["*:free", "qwen/*"],
+      exclude: ["*-preview:free"],
+      max_price_per_mtok: 0,
+    },
+  });
+  assert.deepEqual(form.model_filter, {
+    include: "*:free\nqwen/*",
+    exclude: "*-preview:free",
+    max_price_per_mtok: "0",
+  });
+  assert.deepEqual(form.model_filter_original, {
+    include: ["*:free", "qwen/*"],
+    exclude: ["*-preview:free"],
+    max_price_per_mtok: "0",
+  });
+  const body = buildProviderCredentialPayload({
+    ...defaultProviderCredentialForm(),
+    name: "router",
+    type: "openai",
+    api_keys: [{ value: "sk-live" }],
+    model_filter: { include: "*:free\nqwen/*,comma", exclude: "*-preview:free", max_price_per_mtok: 0 },
+  }, schema);
+  assert.deepEqual(body.model_filter, {
+    include: ["*:free", "qwen/*,comma"],
+    exclude: ["*-preview:free"],
+    max_price_per_mtok: 0,
+  });
+});
+
+test("model_filter preserves embedded newlines when saving unrelated fields", () => {
+  const schema = {
+    ...OPENAI_SCHEMA,
+    fields: [...OPENAI_SCHEMA.fields, { name: "model_filter", required: false, advanced: true }],
+  };
+  const form = providerCredentialRowToForm({
+    name: "router",
+    type: "openai",
+    api_keys: ["sk-live"],
+    model_filter: {
+      include: ["*\n*"],
+      exclude: ["a\nb"],
+      max_price_per_mtok: 0,
+    },
+  });
+
+  form.base_url = "https://example.com";
+  // An untouched filter is omitted so this save cannot overwrite a newer
+  // filter saved by another operator.
+  assert.equal("model_filter" in buildProviderCredentialPayload(form, schema), false);
+
+  form.model_filter.exclude = "a\nb\nc";
+  assert.deepEqual(buildProviderCredentialPayload(form, schema).model_filter, {
+    include: ["*\n*"],
+    exclude: ["a", "b", "c"],
+    max_price_per_mtok: 0,
+  });
+
+  form.model_filter.include = "";
+  assert.deepEqual(buildProviderCredentialPayload(form, schema).model_filter, {
+    include: [],
+    exclude: ["a", "b", "c"],
+    max_price_per_mtok: 0,
+  });
+});
+
+test("a schema-less payload omits a stored model_filter so the gateway keeps it", () => {
+  const form = providerCredentialRowToForm({
+    name: "router",
+    type: "openai",
+    model_filter: { include: ["*:free"], max_price_per_mtok: 0 },
+  });
+  const body = buildProviderCredentialPayload({ ...form, api_keys: [{ value: "sk-live" }] }, null);
+  // The gateway preserves an omitted filter; sending it to an older gateway
+  // that cannot read it would look saved without applying it.
+  assert.equal("model_filter" in body, false);
+});
+
+test("model_filter rejects invalid price caps", () => {
+  const schema = {
+    ...OPENAI_SCHEMA,
+    fields: [...OPENAI_SCHEMA.fields, { name: "model_filter", required: false, advanced: true }],
+  };
+  for (const value of ["-1", "NaN", "Infinity", "1e"]) {
+    const form = {
+      ...defaultProviderCredentialForm(),
+      name: "router",
+      type: "openai",
+      api_keys: [{ value: "sk-live" }],
+      model_filter: { include: "", exclude: "", max_price_per_mtok: value },
+    };
+    assert.ok(validateProviderCredentialForm(form, "create", [], schema).model_filter);
+  }
+});
+
 test("billable defaults on, maps from the row, and is always sent when advertised", () => {
   assert.equal(defaultProviderCredentialForm().billable, true);
   assert.equal(providerCredentialRowToForm({ billable: false }).billable, false);
@@ -392,6 +494,7 @@ test("a missing schema falls back to every known field", () => {
   // Toggles the payload would not send without a schema are not offered either.
   assert.equal(names.includes("session_sticky_keys"), false);
   assert.equal(names.includes("billable"), false);
+  assert.equal(names.includes("model_filter"), false);
 });
 
 test("providerCredentialFieldMeta humanizes a field the dashboard has no copy for", () => {

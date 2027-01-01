@@ -35,7 +35,7 @@ func TestCredentialStore_RoundTrip(t *testing.T) {
 			Models:                   []string{"gemini-2.5-pro", "gemini-2.5-flash"},
 			Enabled:                  true,
 		}
-		require.NoError(t, store.Upsert(ctx, cred))
+		requireUpsert(t)(store.Upsert(ctx, cred))
 
 		got, err := store.Get(ctx, "my-vertex")
 		require.NoError(t, err)
@@ -59,7 +59,7 @@ func TestCredentialStore_RoundTrip(t *testing.T) {
 		// caller passing it back (the store itself always stamps UpdatedAt).
 		cred.BaseURL = "https://api.example.com/v2"
 		cred.CreatedAt = got.CreatedAt
-		require.NoError(t, store.Upsert(ctx, cred))
+		requireUpsert(t)(store.Upsert(ctx, cred))
 
 		updated, err := store.Get(ctx, "my-vertex")
 		require.NoError(t, err)
@@ -89,7 +89,7 @@ func TestCredentialStore_Defaults(t *testing.T) {
 		ctx := context.Background()
 
 		// A keyless provider with nothing but a name and type.
-		require.NoError(t, store.Upsert(ctx, ManagedProviderCredential{Name: "ollama", Type: "ollama"}))
+		requireUpsert(t)(store.Upsert(ctx, ManagedProviderCredential{Name: "ollama", Type: "ollama"}))
 
 		got, err := store.Get(ctx, "ollama")
 		require.NoError(t, err)
@@ -101,7 +101,7 @@ func TestCredentialStore_Defaults(t *testing.T) {
 		require.Empty(t, got.BaseURL)
 
 		// Empty slices read back as nil, like never set.
-		require.NoError(t, store.Upsert(ctx, ManagedProviderCredential{Name: "ollama", Type: "ollama", APIKeys: []string{}, Models: []string{}}))
+		requireUpsert(t)(store.Upsert(ctx, ManagedProviderCredential{Name: "ollama", Type: "ollama", APIKeys: []string{}, Models: []string{}}))
 		got, err = store.Get(ctx, "ollama")
 		require.NoError(t, err)
 		require.Nil(t, got.APIKeys)
@@ -112,7 +112,7 @@ func TestCredentialStore_Defaults(t *testing.T) {
 func TestCredentialStore_UpsertClearsLists(t *testing.T) {
 	runCredentialStoreSuite(t, func(t *testing.T, store CredentialStore) {
 		ctx := context.Background()
-		require.NoError(t, store.Upsert(ctx, ManagedProviderCredential{
+		requireUpsert(t)(store.Upsert(ctx, ManagedProviderCredential{
 			Name:    "my-openai",
 			Type:    "openai",
 			APIKeys: []string{"sk-one"},
@@ -122,7 +122,7 @@ func TestCredentialStore_UpsertClearsLists(t *testing.T) {
 
 		// Upsert replaces the row rather than merging: dropping the lists must
 		// not leave the previous values behind.
-		require.NoError(t, store.Upsert(ctx, ManagedProviderCredential{Name: "my-openai", Type: "openai", Enabled: false}))
+		requireUpsert(t)(store.Upsert(ctx, ManagedProviderCredential{Name: "my-openai", Type: "openai", Enabled: false}))
 
 		got, err := store.Get(ctx, "my-openai")
 		require.NoError(t, err)
@@ -135,7 +135,7 @@ func TestCredentialStore_UpsertClearsLists(t *testing.T) {
 func TestCredentialStore_NameIsTrimmed(t *testing.T) {
 	runCredentialStoreSuite(t, func(t *testing.T, store CredentialStore) {
 		ctx := context.Background()
-		require.NoError(t, store.Upsert(ctx, ManagedProviderCredential{Name: "  padded ", Type: "openai", Enabled: true}))
+		requireUpsert(t)(store.Upsert(ctx, ManagedProviderCredential{Name: "  padded ", Type: "openai", Enabled: true}))
 
 		got, err := store.Get(ctx, "padded")
 		require.NoError(t, err)
@@ -162,7 +162,7 @@ func TestCredentialStore_ListOrdersByName(t *testing.T) {
 		ctx := context.Background()
 
 		for _, name := range []string{"zeta", "alpha", "mid"} {
-			require.NoError(t, store.Upsert(ctx, ManagedProviderCredential{Name: name, Type: "openai", Enabled: true}))
+			requireUpsert(t)(store.Upsert(ctx, ManagedProviderCredential{Name: name, Type: "openai", Enabled: true}))
 		}
 
 		list, err := store.List(ctx)

@@ -919,11 +919,22 @@ aufgeführten Typen sein) sowie die Felder, die dieser Typ akzeptiert: `api_keys
 (geordnete Rotationsliste), `base_url`, `api_version`, `backend`, `auth_type`,
 `api_mode`, `vertex_project`, `vertex_location`, `service_account_file`,
 `service_account_json`, `service_account_json_base64`, `gcp_scope`,
-`proxy_url`, `models`, `session_sticky_keys`, `billable` und `enabled`.
+`proxy_url`, `models`, `models_mode`, `session_sticky_keys`, `billable`, `model_filter` und `enabled`.
 `session_sticky_keys`, `billable` und `enabled` sind bei einem neuen Provider
 standardmäßig `true`; werden sie bei einer Aktualisierung weggelassen, behalten
 sie ihren gespeicherten Wert. Ein deaktivierter Provider bleibt gespeichert,
 wird aber aus dem Routing entfernt.
+
+`model_filter` grenzt das Provider-Inventar ein, nachdem
+`configured_provider_models_mode` aufgelöst wurde. Wird es bei einer
+Aktualisierung weggelassen, bleibt der gespeicherte Filter erhalten; ein
+explizit leeres Objekt löscht ihn. Die Felder `include` und `exclude`
+akzeptieren Arrays von Glob-Mustern ohne Berücksichtigung der
+Groß-/Kleinschreibung; `exclude` wird nach `include` angewendet.
+`max_price_per_mtok` entfernt Modelle, deren höchster Preis pro Million Tokens –
+der größere Wert aus Eingabe und Ausgabe – über der Obergrenze liegt. Modelle
+mit unbekannten Preisen werden entfernt, solange eine Preisobergrenze gesetzt
+ist.
 
 ```bash
 curl -X PUT http://localhost:8080/admin/provider-credentials \

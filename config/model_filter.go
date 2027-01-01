@@ -22,14 +22,14 @@ import (
 // `*:free` matches `deepseek/deepseek-r1:free`) and `?` matches exactly one.
 type ModelFilter struct {
 	// Include keeps only models matching at least one pattern. Empty keeps all.
-	Include []string `yaml:"include"`
+	Include []string `yaml:"include" json:"include,omitempty" bson:"include,omitempty"`
 	// Exclude drops models matching any pattern. It is applied after Include.
-	Exclude []string `yaml:"exclude"`
+	Exclude []string `yaml:"exclude" json:"exclude,omitempty" bson:"exclude,omitempty"`
 	// MaxPricePerMtok caps a model's highest per-million-token rate — the
 	// larger of its input and output rate. A model with no known pricing is
 	// dropped while the cap is set: a price cap that lets unpriced models
 	// through is not a cap. Nil disables price filtering.
-	MaxPricePerMtok *float64 `yaml:"max_price_per_mtok"`
+	MaxPricePerMtok *float64 `yaml:"max_price_per_mtok" json:"max_price_per_mtok,omitempty" bson:"max_price_per_mtok,omitempty"`
 }
 
 // Validate rejects a price cap that cannot express a real limit. NaN silently

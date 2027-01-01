@@ -72,15 +72,20 @@ func (s *sealedCredentialStore) Get(ctx context.Context, name string) (*ManagedP
 	return cred, nil
 }
 
-func (s *sealedCredentialStore) Upsert(ctx context.Context, cred ManagedProviderCredential) error {
+func (s *sealedCredentialStore) Upsert(ctx context.Context, cred ManagedProviderCredential) (*ManagedProviderCredential, error) {
 	sealed, err := s.seal(cred)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := s.CredentialStore.Upsert(ctx, sealed); err != nil {
-		return err
+	written, err := s.CredentialStore.Upsert(ctx, sealed)
+	if written == nil || err != nil {
+		return written, err
 	}
-	return s.confirmKey(ctx, cred, sealed)
+	if err := s.open(written); err != nil {
+		return nil, err
+	}
+	err = s.confirmKey(ctx, cred, sealed)
+	return written, err
 }
 
 // seal returns a copy of cred with its secrets sealed; the caller's slice

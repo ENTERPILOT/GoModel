@@ -162,7 +162,8 @@ func seedReloadEntities(t *testing.T, dbPath string) {
 		{Name: "served", Type: "openai", BaseURL: "http://127.0.0.1:1/v1", APIKeys: []string{"${vault:served}"}, Enabled: true},
 		{Name: "broken", Type: "openai", BaseURL: "http://127.0.0.1:1/v1", APIKeys: []string{"${vault:missing}"}, Enabled: true},
 	} {
-		require.NoError(t, creds.Upsert(ctx, cred))
+		_, err := creds.Upsert(ctx, cred)
+		require.NoError(t, err)
 	}
 	servers, err := mcpgateway.NewSQLStore(ctx, db)
 	require.NoError(t, err)

@@ -17,17 +17,30 @@ import (
 
 // fakeCredentialStore is an in-memory CredentialStore for CredentialsService tests.
 type fakeCredentialStore struct {
-	mu   sync.Mutex
-	rows map[string]ManagedProviderCredential
+	mu        sync.Mutex
+	rows      map[string]ManagedProviderCredential
+	listErr   error
+	getErr    error
+	upsertErr error
+	deleteErr error
 }
 
 func newFakeCredentialStore() *fakeCredentialStore {
 	return &fakeCredentialStore{rows: make(map[string]ManagedProviderCredential)}
 }
 
+func requireUpsert(t *testing.T) func(*ManagedProviderCredential, error) {
+	return func(_ *ManagedProviderCredential, err error) {
+		require.NoError(t, err)
+	}
+}
+
 func (s *fakeCredentialStore) List(context.Context) ([]ManagedProviderCredential, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
 	rows := make([]ManagedProviderCredential, 0, len(s.rows))
 	for _, row := range s.rows {
 		rows = append(rows, row)
@@ -38,6 +51,9 @@ func (s *fakeCredentialStore) List(context.Context) ([]ManagedProviderCredential
 func (s *fakeCredentialStore) Get(_ context.Context, name string) (*ManagedProviderCredential, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.getErr != nil {
+		return nil, s.getErr
+	}
 	row, ok := s.rows[name]
 	if !ok {
 		return nil, ErrCredentialNotFound
@@ -45,16 +61,50 @@ func (s *fakeCredentialStore) Get(_ context.Context, name string) (*ManagedProvi
 	return &row, nil
 }
 
-func (s *fakeCredentialStore) Upsert(_ context.Context, cred ManagedProviderCredential) error {
+func (s *fakeCredentialStore) Upsert(_ context.Context, cred ManagedProviderCredential) (*ManagedProviderCredential, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.upsertErr != nil {
+		return nil, s.upsertErr
+	}
+	if cred.ModelFilterSet != nil && !*cred.ModelFilterSet {
+		if existing, ok := s.rows[cred.Name]; ok {
+			cred.ModelFilter = existing.ModelFilter.Normalize()
+		}
+	}
+	cred.ModelFilterSet = nil
 	s.rows[cred.Name] = cred
-	return nil
+	stored := s.rows[cred.Name]
+	return &stored, nil
+}
+
+// filterChangesDuringUpsert simulates another replica committing a stricter
+// filter between this save's last read and its store write.
+type filterChangesDuringUpsert struct {
+	CredentialStore
+	filter config.ModelFilter
+}
+
+func (s filterChangesDuringUpsert) Upsert(ctx context.Context, cred ManagedProviderCredential) (*ManagedProviderCredential, error) {
+	if cred.ModelFilterSet != nil && !*cred.ModelFilterSet {
+		existing, err := s.Get(ctx, cred.Name)
+		if err != nil {
+			return nil, err
+		}
+		existing.ModelFilter = s.filter
+		if _, err := s.CredentialStore.Upsert(ctx, *existing); err != nil {
+			return nil, err
+		}
+	}
+	return s.CredentialStore.Upsert(ctx, cred)
 }
 
 func (s *fakeCredentialStore) Delete(_ context.Context, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleteErr != nil {
+		return s.deleteErr
+	}
 	if _, ok := s.rows[name]; !ok {
 		return ErrCredentialNotFound
 	}
@@ -80,6 +130,148 @@ func newCredentialsTestFactory(t *testing.T) *ProviderFactory {
 		},
 	})
 	return factory
+}
+
+func TestNewCredentialsService_RequiresDependencies(t *testing.T) {
+	factory := newCredentialsTestFactory(t)
+	registry := NewModelRegistry()
+	store := newFakeCredentialStore()
+
+	tests := []struct {
+		name     string
+		factory  *ProviderFactory
+		registry *ModelRegistry
+		store    CredentialStore
+		wantErr  string
+	}{
+		{name: "factory", registry: registry, store: store, wantErr: "provider factory is required"},
+		{name: "registry", factory: factory, store: store, wantErr: "model registry is required"},
+		{name: "store", factory: factory, registry: registry, wantErr: "credential store is required"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewCredentialsService(t.Context(), tt.factory, tt.registry, tt.store, nil, config.ResilienceConfig{}, nil)
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestCredentialsService_ReloadErrorPropagates(t *testing.T) {
+	store := newFakeCredentialStore()
+	store.listErr = errors.New("store unavailable")
+	_, err := NewCredentialsService(t.Context(), newCredentialsTestFactory(t), NewModelRegistry(), store, nil, config.ResilienceConfig{}, nil)
+	require.ErrorContains(t, err, "list provider credentials")
+}
+
+func TestCredentialsService_RegisteredTypesAndList(t *testing.T) {
+	store := newFakeCredentialStore()
+	store.rows["one"] = ManagedProviderCredential{Name: "one", Type: "test", APIKeys: []string{"sk-one"}, Enabled: true}
+	svc, err := NewCredentialsService(t.Context(), newCredentialsTestFactory(t), NewModelRegistry(), store, nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+
+	assert.Contains(t, svc.RegisteredTypes(), "test")
+	rows, err := svc.List(t.Context())
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "one", rows[0].Name)
+}
+
+func TestCredentialsService_DeleteStoreErrors(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(*fakeCredentialStore)
+	}{
+		{name: "get", setup: func(s *fakeCredentialStore) { s.getErr = errors.New("get unavailable") }},
+		{name: "delete", setup: func(s *fakeCredentialStore) { s.deleteErr = errors.New("delete unavailable") }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newFakeCredentialStore()
+			store.rows["one"] = ManagedProviderCredential{Name: "one", Type: "test", Enabled: true}
+			svc, err := NewCredentialsService(t.Context(), newCredentialsTestFactory(t), NewModelRegistry(), store, nil, config.ResilienceConfig{}, nil)
+			require.NoError(t, err)
+			tt.setup(store)
+
+			err = svc.Delete(t.Context(), "one")
+			require.Error(t, err)
+			assert.Contains(t, store.rows, "one")
+		})
+	}
+}
+
+func TestCredentialsService_UpsertStoreErrors(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(*fakeCredentialStore)
+	}{
+		{name: "read", setup: func(s *fakeCredentialStore) { s.getErr = errors.New("read unavailable") }},
+		{name: "write", setup: func(s *fakeCredentialStore) { s.upsertErr = errors.New("write unavailable") }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newFakeCredentialStore()
+			svc, err := NewCredentialsService(t.Context(), newCredentialsTestFactory(t), NewModelRegistry(), store, nil, config.ResilienceConfig{}, nil)
+			require.NoError(t, err)
+			tt.setup(store)
+
+			err = svc.Upsert(t.Context(), ManagedProviderCredential{Name: "one", Type: "test", APIKeys: []string{"sk-one"}, Enabled: true})
+			require.Error(t, err)
+		})
+	}
+}
+
+type changingCredentialStore struct {
+	*fakeCredentialStore
+	getCalls int
+}
+
+func (s *changingCredentialStore) Get(ctx context.Context, name string) (*ManagedProviderCredential, error) {
+	s.getCalls++
+	row, err := s.fakeCredentialStore.Get(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if s.getCalls == 2 {
+		row.BaseURL = "https://changed.example.com/v1"
+	}
+	return row, nil
+}
+
+func TestCredentialsService_UpsertRejectsConcurrentChange(t *testing.T) {
+	store := &changingCredentialStore{fakeCredentialStore: newFakeCredentialStore()}
+	store.rows["one"] = ManagedProviderCredential{Name: "one", Type: "test", APIKeys: []string{"sk-old"}, Enabled: true}
+	svc, err := NewCredentialsService(t.Context(), newCredentialsTestFactory(t), NewModelRegistry(), store, nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+
+	err = svc.Upsert(t.Context(), ManagedProviderCredential{Name: "one", Type: "test", APIKeys: []string{"sk-new"}, Enabled: true})
+	require.ErrorContains(t, err, "was changed while this save was in progress")
+	assert.Equal(t, []string{"sk-old"}, store.rows["one"].APIKeys)
+}
+
+func TestCredentialsService_UpsertReportsFactoryCreateError(t *testing.T) {
+	factory := newCredentialsTestFactory(t)
+	factory.Add(Registration{
+		Type: "custom",
+		New:  func(ProviderConfig, ProviderOptions) core.Provider { return &registryMockProvider{} },
+		Discovery: DiscoveryConfig{CredentialFields: []CredentialField{
+			{Name: CredentialFieldModels},
+		}},
+	})
+	invalid := config.ResilienceConfig{CircuitBreaker: config.CircuitBreakerConfig{Scope: "invalid"}}
+	svc, err := NewCredentialsService(t.Context(), factory, NewModelRegistry(), newFakeCredentialStore(), nil, invalid, nil)
+	require.NoError(t, err)
+
+	err = svc.Upsert(t.Context(), ManagedProviderCredential{Name: "one", Type: "test", APIKeys: []string{"sk-one"}, Enabled: true})
+	require.ErrorContains(t, err, "could not be applied")
+	var fieldErr *CredentialFieldError
+	require.ErrorAs(t, err, &fieldErr)
+	assert.Equal(t, CredentialFieldAPIKeys, fieldErr.Field)
+
+	err = svc.Upsert(t.Context(), ManagedProviderCredential{Name: "two", Type: "custom", Enabled: true})
+	require.ErrorContains(t, err, "could not be applied")
+	fieldErr = nil
+	require.ErrorAs(t, err, &fieldErr)
+	assert.Empty(t, fieldErr.Field)
 }
 
 func TestCredentialsService_BuildProviderPreservesManagedHookIdentity(t *testing.T) {
@@ -141,10 +333,11 @@ func TestCredentialsService_UpsertRegistersAndRoutesImmediately(t *testing.T) {
 	require.NoError(t, err)
 
 	err = svc.Upsert(ctx, ManagedProviderCredential{
-		Name:    "my-openai",
-		Type:    "test",
-		APIKeys: []string{"sk-test"},
-		Enabled: true,
+		Name:        "my-openai",
+		Type:        "test",
+		APIKeys:     []string{"sk-test"},
+		ModelFilter: config.ModelFilter{Include: []string{"test-*"}},
+		Enabled:     true,
 	})
 	require.NoError(t, err)
 	assert.True(t, registry.Supports("my-openai/test-model"))
@@ -152,6 +345,116 @@ func TestCredentialsService_UpsertRegistersAndRoutesImmediately(t *testing.T) {
 	stored, err := store.Get(ctx, "my-openai")
 	require.NoError(t, err)
 	assert.Equal(t, "test", stored.Type)
+	assert.Equal(t, []string{"test-*"}, stored.ModelFilter.Include)
+}
+
+func TestCredentialsService_InstallsFilterPreservedByConcurrentWrite(t *testing.T) {
+	ctx := t.Context()
+	registry := NewModelRegistry()
+	store := filterChangesDuringUpsert{
+		CredentialStore: newFakeCredentialStore(),
+		filter:          config.ModelFilter{Include: []string{"not-test-model"}},
+	}
+	requireUpsert(t)(store.CredentialStore.Upsert(ctx, ManagedProviderCredential{
+		Name: "raced", Type: "test", APIKeys: []string{"sk-test"}, Enabled: true,
+	}))
+
+	svc, err := NewCredentialsService(ctx, newCredentialsTestFactory(t), registry, store, nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+	require.NoError(t, svc.Upsert(ctx, ManagedProviderCredential{
+		Name: "raced", Type: "test", APIKeys: []string{"sk-test"}, ModelFilterSet: new(false), Enabled: true,
+	}))
+
+	stored, err := store.Get(ctx, "raced")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"not-test-model"}, stored.ModelFilter.Include)
+	assert.False(t, registry.Supports("raced/test-model"))
+}
+
+func TestCredentialsService_DeletedRowWithOmittedModelFilterClearsCopy(t *testing.T) {
+	ctx := t.Context()
+	registry := NewModelRegistry()
+	store := newFakeCredentialStore()
+	svc, err := NewCredentialsService(ctx, newCredentialsTestFactory(t), registry, store, nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+
+	// The handler resolved this row before another replica deleted it. The
+	// omitted field must now save as empty instead of resurrecting the stale
+	// filter in routing.
+	saved := config.ModelFilter{Include: []string{"not-test-model"}}
+	requireUpsert(t)(store.Upsert(ctx, ManagedProviderCredential{
+		Name: "deleted", Type: "test", APIKeys: []string{"sk-test"}, ModelFilter: saved, Enabled: true,
+	}))
+	require.NoError(t, store.Delete(ctx, "deleted"))
+
+	require.NoError(t, svc.Upsert(ctx, ManagedProviderCredential{
+		Name: "deleted", Type: "test", APIKeys: []string{"sk-test"}, ModelFilter: saved, ModelFilterSet: new(false), Enabled: true,
+	}))
+
+	stored, err := store.Get(ctx, "deleted")
+	require.NoError(t, err)
+	assert.True(t, stored.ModelFilter.Empty())
+	assert.True(t, registry.Supports("deleted/test-model"))
+}
+
+func TestCredentialsService_CreateWithOmittedModelFilter(t *testing.T) {
+	ctx := t.Context()
+	registry := NewModelRegistry()
+	svc, err := NewCredentialsService(t.Context(), newCredentialsTestFactory(t), registry, newFakeCredentialStore(), nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+	require.NoError(t, svc.Upsert(ctx, ManagedProviderCredential{
+		Name: "plain", Type: "test", APIKeys: []string{"sk-test"}, ModelFilterSet: new(false), Enabled: true,
+	}))
+
+	stored, err := svc.Get(ctx, "plain")
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.True(t, stored.ModelFilter.Empty())
+	assert.True(t, registry.Supports("plain/test-model"))
+}
+
+func TestCredentialsService_OmittedModelFilterKeepsStoredFilter(t *testing.T) {
+	ctx := t.Context()
+	factory := newCredentialsTestFactory(t)
+	registry := NewModelRegistry()
+	store := newFakeCredentialStore()
+	requireUpsert(t)(store.Upsert(ctx, ManagedProviderCredential{
+		Name:        "filtered",
+		Type:        "test",
+		APIKeys:     []string{"sk-test"},
+		ModelFilter: config.ModelFilter{Include: []string{"not-test-model"}},
+		Enabled:     true,
+	}))
+
+	svc, err := NewCredentialsService(ctx, factory, registry, store, nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+	require.NoError(t, svc.Upsert(ctx, ManagedProviderCredential{
+		Name: "filtered", Type: "test", APIKeys: []string{"sk-test"}, ModelFilterSet: new(false), Enabled: true,
+	}))
+
+	stored, err := store.Get(ctx, "filtered")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"not-test-model"}, stored.ModelFilter.Include)
+	assert.False(t, registry.Supports("filtered/test-model"))
+}
+
+func TestCredentialsService_UpsertAppliesModelFilter(t *testing.T) {
+	ctx := t.Context()
+	factory := newCredentialsTestFactory(t)
+	registry := NewModelRegistry()
+	store := newFakeCredentialStore()
+
+	svc, err := NewCredentialsService(ctx, factory, registry, store, nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+	require.NoError(t, svc.Upsert(ctx, ManagedProviderCredential{
+		Name:        "filtered",
+		Type:        "test",
+		APIKeys:     []string{"sk-test"},
+		ModelFilter: config.ModelFilter{Include: []string{"not-test-model"}},
+		Enabled:     true,
+	}))
+
+	assert.False(t, registry.Supports("filtered/test-model"))
 }
 
 // TestCredentialsService_UpsertSucceedsWhenTheProviderRejectsTheKey covers the
@@ -364,14 +667,13 @@ func TestCredentialsService_ReloadSkipsShadowedStoreRowsAndAppliesTheRest(t *tes
 	factory := newCredentialsTestFactory(t)
 	registry := NewModelRegistry()
 	store := newFakeCredentialStore()
-	err := // A store row with the same name as a declared (config/env) provider must
-		// be shadowed: it should never register, mirroring the mcpgateway store
-		// precedence rule.
-		store.Upsert(ctx, ManagedProviderCredential{Name: "openai", Type: "test", APIKeys: []string{"sk-shadowed"}, Enabled: true})
+	// A store row with the same name as a declared (config/env) provider must
+	// be shadowed: it should never register, mirroring the mcpgateway store
+	// precedence rule.
+	_, _ = store.Upsert(ctx, ManagedProviderCredential{Name: "openai", Type: "test", APIKeys: []string{"sk-shadowed"}, Enabled: true})
+	_, err := store.Upsert(ctx, ManagedProviderCredential{Name: "extra", Type: "test", APIKeys: []string{"sk-extra"}, Enabled: true})
 	require.NoError(t, err)
-	err = store.Upsert(ctx, ManagedProviderCredential{Name: "extra", Type: "test", APIKeys: []string{"sk-extra"}, Enabled: true})
-	require.NoError(t, err)
-	err = store.Upsert(ctx, ManagedProviderCredential{Name: "disabled", Type: "test", APIKeys: []string{"sk-disabled"}, Enabled: false})
+	_, err = store.Upsert(ctx, ManagedProviderCredential{Name: "disabled", Type: "test", APIKeys: []string{"sk-disabled"}, Enabled: false})
 	require.NoError(t, err)
 
 	svc, err := NewCredentialsService(ctx, factory, registry, store, []string{"openai"}, config.ResilienceConfig{}, nil)
@@ -458,11 +760,12 @@ func TestCredentialsService_ConfiguredProvidersCarryGlobalResilience(t *testing.
 
 type unconfirmedCredentialStore struct{ *fakeCredentialStore }
 
-func (s unconfirmedCredentialStore) Upsert(ctx context.Context, cred ManagedProviderCredential) error {
-	if err := s.fakeCredentialStore.Upsert(ctx, cred); err != nil {
-		return err
+func (s unconfirmedCredentialStore) Upsert(ctx context.Context, cred ManagedProviderCredential) (*ManagedProviderCredential, error) {
+	written, err := s.fakeCredentialStore.Upsert(ctx, cred)
+	if err != nil {
+		return written, err
 	}
-	return encryption.ErrSealUnconfirmed
+	return written, encryption.ErrSealUnconfirmed
 }
 
 func TestCredentialsService_UpsertAppliesASaveWhoseDataKeyIsUnconfirmed(t *testing.T) {

@@ -47,6 +47,9 @@ func validateCredential(cred ManagedProviderCredential, schema CredentialSchema)
 	if err := validateModelsMode(CredentialFieldModelsMode, config.ConfiguredProviderModelsMode(cred.ModelsMode)); err != nil {
 		return credentialFieldError(CredentialFieldModelsMode, "%s", err.Error())
 	}
+	if err := cred.ModelFilter.Validate("model_filter"); err != nil {
+		return credentialFieldError(CredentialFieldModelFilter, "%s", err.Error())
+	}
 	// Google's project/service-account auth replaces the "one required field
 	// per row" shape with a choice between several valid combinations, so it
 	// gets its own rules.

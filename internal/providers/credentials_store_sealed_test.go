@@ -32,7 +32,7 @@ func TestSealedCredentialStoreEncryptsSecretFields(t *testing.T) {
 		store := sealCredentialStore(raw, box)
 
 		cred := sealedTestCredential()
-		require.NoError(t, store.Upsert(ctx, cred))
+		requireUpsert(t)(store.Upsert(ctx, cred))
 		assert.Equal(t, []string{"sk-one", "sk-two"}, cred.APIKeys, "the caller's slice is not overwritten with ciphertext")
 		assert.Equal(t, []string{"", "socks5://user:pass@10.0.0.2:1080"}, cred.APIKeyProxyURLs, "the caller's slice is not overwritten with ciphertext")
 
@@ -66,13 +66,13 @@ func TestSealedCredentialStoreRejectsMovedCiphertext(t *testing.T) {
 		box, _ := encryptiontest.NewBox(t)
 		store := sealCredentialStore(raw, box)
 
-		require.NoError(t, store.Upsert(ctx, sealedTestCredential()))
+		requireUpsert(t)(store.Upsert(ctx, sealedTestCredential()))
 		stolen, err := raw.Get(ctx, "my-vertex")
 		require.NoError(t, err)
 
 		// Copy row A's sealed key into row B, as someone with database access
 		// might to make B use A's credential.
-		require.NoError(t, raw.Upsert(ctx, ManagedProviderCredential{Name: "other", Type: "openai", APIKeys: stolen.APIKeys[:1], Enabled: true}))
+		requireUpsert(t)(raw.Upsert(ctx, ManagedProviderCredential{Name: "other", Type: "openai", APIKeys: stolen.APIKeys[:1], Enabled: true}))
 		_, err = store.Get(ctx, "other")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), `provider_credential "other" field api_keys`)
@@ -80,7 +80,7 @@ func TestSealedCredentialStoreRejectsMovedCiphertext(t *testing.T) {
 
 		// Within a row, a key moved into another field fails as well.
 		stolen.ProxyURL = stolen.APIKeys[0]
-		require.NoError(t, raw.Upsert(ctx, *stolen))
+		requireUpsert(t)(raw.Upsert(ctx, *stolen))
 		_, err = store.Get(ctx, "my-vertex")
 		require.Error(t, err)
 	})
@@ -89,7 +89,7 @@ func TestSealedCredentialStoreRejectsMovedCiphertext(t *testing.T) {
 func TestSealedCredentialStoreReadsPlaintextRows(t *testing.T) {
 	runCredentialStoreSuite(t, func(t *testing.T, raw CredentialStore) {
 		ctx := context.Background()
-		require.NoError(t, raw.Upsert(ctx, sealedTestCredential()))
+		requireUpsert(t)(raw.Upsert(ctx, sealedTestCredential()))
 
 		box, _ := encryptiontest.NewBox(t)
 		store := sealCredentialStore(raw, box)
@@ -97,7 +97,7 @@ func TestSealedCredentialStoreReadsPlaintextRows(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"sk-one", "sk-two"}, got.APIKeys, "rows written before encryption stay readable")
 
-		require.NoError(t, store.Upsert(ctx, *got))
+		requireUpsert(t)(store.Upsert(ctx, *got))
 		stored, err := raw.Get(ctx, "my-vertex")
 		require.NoError(t, err)
 		assert.True(t, encryption.IsSealed(stored.APIKeys[0]), "the next write seals them")
@@ -108,7 +108,7 @@ func TestSealedCredentialStoreWithoutKey(t *testing.T) {
 	runCredentialStoreSuite(t, func(t *testing.T, raw CredentialStore) {
 		ctx := context.Background()
 		store := sealCredentialStore(raw, encryption.Disabled())
-		require.NoError(t, store.Upsert(ctx, sealedTestCredential()))
+		requireUpsert(t)(store.Upsert(ctx, sealedTestCredential()))
 
 		stored, err := raw.Get(ctx, "my-vertex")
 		require.NoError(t, err)
@@ -121,9 +121,9 @@ func TestReencryptCredentials(t *testing.T) {
 		ctx := context.Background()
 		box, keys := encryptiontest.NewBox(t)
 
-		require.NoError(t, raw.Upsert(ctx, ManagedProviderCredential{Name: "plain", Type: "openai", APIKeys: []string{"sk-plain"}, Enabled: true}))
-		require.NoError(t, sealCredentialStore(raw, box).Upsert(ctx, ManagedProviderCredential{Name: "old-key", Type: "openai", APIKeys: []string{"sk-old"}, Enabled: true}))
-		require.NoError(t, raw.Upsert(ctx, ManagedProviderCredential{Name: "keyless", Type: "ollama", Enabled: true}))
+		requireUpsert(t)(raw.Upsert(ctx, ManagedProviderCredential{Name: "plain", Type: "openai", APIKeys: []string{"sk-plain"}, Enabled: true}))
+		requireUpsert(t)(sealCredentialStore(raw, box).Upsert(ctx, ManagedProviderCredential{Name: "old-key", Type: "openai", APIKeys: []string{"sk-old"}, Enabled: true}))
+		requireUpsert(t)(raw.Upsert(ctx, ManagedProviderCredential{Name: "keyless", Type: "ollama", Enabled: true}))
 
 		rotated := encryptiontest.Rotate(t, keys)
 		sealed := &sealedCredentialStore{CredentialStore: raw, box: rotated}
@@ -174,7 +174,7 @@ func TestReencryptCredentialsNeverOverwritesConcurrentEdits(t *testing.T) {
 		{
 			name: "edited",
 			edit: func(t *testing.T, raw CredentialStore) {
-				require.NoError(t, raw.Upsert(context.Background(), ManagedProviderCredential{Name: "row", Type: "openai", APIKeys: []string{"sk-new"}, Enabled: false}))
+				requireUpsert(t)(raw.Upsert(context.Background(), ManagedProviderCredential{Name: "row", Type: "openai", APIKeys: []string{"sk-new"}, Enabled: false}))
 			},
 			want:       []string{"sk-new"},
 			wantReport: encryption.Report{Entity: "provider_credentials", Rows: 1, Reencrypted: 1},
@@ -192,7 +192,7 @@ func TestReencryptCredentialsNeverOverwritesConcurrentEdits(t *testing.T) {
 			runCredentialStoreSuite(t, func(t *testing.T, raw CredentialStore) {
 				ctx := context.Background()
 				box, _ := encryptiontest.NewBox(t)
-				require.NoError(t, raw.Upsert(ctx, ManagedProviderCredential{Name: "row", Type: "openai", APIKeys: []string{"sk-old"}, Enabled: true}))
+				requireUpsert(t)(raw.Upsert(ctx, ManagedProviderCredential{Name: "row", Type: "openai", APIKeys: []string{"sk-old"}, Enabled: true}))
 
 				done := false
 				store := editAfterGet{CredentialStore: raw, done: &done, edit: func() { tt.edit(t, raw) }}
@@ -220,7 +220,7 @@ func TestReencryptCredentialsNeverOverwritesConcurrentEdits(t *testing.T) {
 func TestSwapSecretsLeavesOtherColumnsAlone(t *testing.T) {
 	runCredentialStoreSuite(t, func(t *testing.T, raw CredentialStore) {
 		ctx := context.Background()
-		require.NoError(t, raw.Upsert(ctx, ManagedProviderCredential{Name: "row", Type: "openai", APIKeys: []string{"a"}, BaseURL: "https://one", Enabled: true}))
+		requireUpsert(t)(raw.Upsert(ctx, ManagedProviderCredential{Name: "row", Type: "openai", APIKeys: []string{"a"}, BaseURL: "https://one", Enabled: true}))
 		current, err := raw.Get(ctx, "row")
 		require.NoError(t, err)
 
@@ -251,7 +251,7 @@ type rotateDuringUpsert struct {
 	rotate func()
 }
 
-func (s rotateDuringUpsert) Upsert(ctx context.Context, cred ManagedProviderCredential) error {
+func (s rotateDuringUpsert) Upsert(ctx context.Context, cred ManagedProviderCredential) (*ManagedProviderCredential, error) {
 	s.rotate()
 	return s.CredentialStore.Upsert(ctx, cred)
 }
@@ -265,7 +265,7 @@ func TestSealedCredentialStoreResealsSaveThatRacedARotation(t *testing.T) {
 			box:             box,
 			swap:            raw.(credentialSwapper),
 		}
-		require.NoError(t, store.Upsert(ctx, ManagedProviderCredential{Name: "row", Type: "openai", APIKeys: []string{"sk-late"}, ProxyURL: "http://u:p@proxy", Enabled: true}))
+		requireUpsert(t)(store.Upsert(ctx, ManagedProviderCredential{Name: "row", Type: "openai", APIKeys: []string{"sk-late"}, ProxyURL: "http://u:p@proxy", Enabled: true}))
 
 		stored, err := raw.Get(ctx, "row")
 		require.NoError(t, err)
@@ -291,11 +291,11 @@ func TestSealedCredentialStoreReportsAnUnconfirmedDataKey(t *testing.T) {
 
 		// One failed check is retried after a forced key reload.
 		failLists = 1
-		require.NoError(t, store.Upsert(ctx, cred))
+		requireUpsert(t)(store.Upsert(ctx, cred))
 
 		// A check that keeps failing is an error, though the row is saved.
 		failLists = 3
-		err := store.Upsert(ctx, cred)
+		_, err := store.Upsert(ctx, cred)
 		require.ErrorIs(t, err, encryption.ErrSealUnconfirmed)
 		assert.NotContains(t, err.Error(), "sk-unconfirmed")
 		got, err := sealCredentialStore(raw, box).Get(ctx, "row")

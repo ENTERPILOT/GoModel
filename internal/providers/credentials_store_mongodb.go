@@ -6,35 +6,37 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/enterpilot/gomodel/config"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 type mongoCredentialDocument struct {
-	ID                       string    `bson:"_id"`
-	Type                     string    `bson:"type"`
-	APIKeys                  []string  `bson:"api_keys,omitempty"`
-	BaseURL                  string    `bson:"base_url,omitempty"`
-	APIVersion               string    `bson:"api_version,omitempty"`
-	Backend                  string    `bson:"backend,omitempty"`
-	AuthType                 string    `bson:"auth_type,omitempty"`
-	APIMode                  string    `bson:"api_mode,omitempty"`
-	VertexProject            string    `bson:"vertex_project,omitempty"`
-	VertexLocation           string    `bson:"vertex_location,omitempty"`
-	ServiceAccountFile       string    `bson:"service_account_file,omitempty"`
-	ServiceAccountJSON       string    `bson:"service_account_json,omitempty"`
-	ServiceAccountJSONBase64 string    `bson:"service_account_json_base64,omitempty"`
-	GCPScope                 string    `bson:"gcp_scope,omitempty"`
-	ProxyURL                 string    `bson:"proxy_url,omitempty"`
-	APIKeyProxyURLs          []string  `bson:"api_key_proxy_urls,omitempty"`
-	Models                   []string  `bson:"models,omitempty"`
-	ModelsMode               string    `bson:"models_mode,omitempty"`
-	SessionStickyKeys        *bool     `bson:"session_sticky_keys,omitempty"`
-	Billable                 *bool     `bson:"billable,omitempty"`
-	Enabled                  bool      `bson:"enabled"`
-	CreatedAt                time.Time `bson:"created_at"`
-	UpdatedAt                time.Time `bson:"updated_at"`
+	ID                       string             `bson:"_id"`
+	Type                     string             `bson:"type"`
+	APIKeys                  []string           `bson:"api_keys,omitempty"`
+	BaseURL                  string             `bson:"base_url,omitempty"`
+	APIVersion               string             `bson:"api_version,omitempty"`
+	Backend                  string             `bson:"backend,omitempty"`
+	AuthType                 string             `bson:"auth_type,omitempty"`
+	APIMode                  string             `bson:"api_mode,omitempty"`
+	VertexProject            string             `bson:"vertex_project,omitempty"`
+	VertexLocation           string             `bson:"vertex_location,omitempty"`
+	ServiceAccountFile       string             `bson:"service_account_file,omitempty"`
+	ServiceAccountJSON       string             `bson:"service_account_json,omitempty"`
+	ServiceAccountJSONBase64 string             `bson:"service_account_json_base64,omitempty"`
+	GCPScope                 string             `bson:"gcp_scope,omitempty"`
+	ProxyURL                 string             `bson:"proxy_url,omitempty"`
+	APIKeyProxyURLs          []string           `bson:"api_key_proxy_urls,omitempty"`
+	Models                   []string           `bson:"models,omitempty"`
+	ModelsMode               string             `bson:"models_mode,omitempty"`
+	ModelFilter              config.ModelFilter `bson:"model_filter,omitempty"`
+	SessionStickyKeys        *bool              `bson:"session_sticky_keys,omitempty"`
+	Billable                 *bool              `bson:"billable,omitempty"`
+	Enabled                  bool               `bson:"enabled"`
+	CreatedAt                time.Time          `bson:"created_at"`
+	UpdatedAt                time.Time          `bson:"updated_at"`
 }
 
 type mongoCredentialIDFilter struct {
@@ -71,8 +73,11 @@ func (s *MongoDBCredentialStore) List(ctx context.Context) ([]ManagedProviderCre
 	if err != nil {
 		return nil, fmt.Errorf("list provider credentials: %w", err)
 	}
-	defer cursor.Close(ctx)
+	return collectCredentialsFromCursor(ctx, cursor)
+}
 
+func collectCredentialsFromCursor(ctx context.Context, cursor *mongo.Cursor) ([]ManagedProviderCredential, error) {
+	defer cursor.Close(ctx)
 	result := make([]ManagedProviderCredential, 0)
 	for cursor.Next(ctx) {
 		var doc mongoCredentialDocument
@@ -100,41 +105,51 @@ func (s *MongoDBCredentialStore) Get(ctx context.Context, name string) (*Managed
 	return &cred, nil
 }
 
-func (s *MongoDBCredentialStore) Upsert(ctx context.Context, cred ManagedProviderCredential) error {
+func (s *MongoDBCredentialStore) Upsert(ctx context.Context, cred ManagedProviderCredential) (*ManagedProviderCredential, error) {
 	stampCredentialUpsert(&cred)
+	setModelFilter := cred.ModelFilterSet == nil || *cred.ModelFilterSet
+	fields := bson.M{
+		"type":                        cred.Type,
+		"api_keys":                    cred.APIKeys,
+		"base_url":                    cred.BaseURL,
+		"api_version":                 cred.APIVersion,
+		"backend":                     cred.Backend,
+		"auth_type":                   cred.AuthType,
+		"api_mode":                    cred.APIMode,
+		"vertex_project":              cred.VertexProject,
+		"vertex_location":             cred.VertexLocation,
+		"service_account_file":        cred.ServiceAccountFile,
+		"service_account_json":        cred.ServiceAccountJSON,
+		"service_account_json_base64": cred.ServiceAccountJSONBase64,
+		"gcp_scope":                   cred.GCPScope,
+		"proxy_url":                   cred.ProxyURL,
+		"api_key_proxy_urls":          cred.APIKeyProxyURLs,
+		"models":                      cred.Models,
+		"models_mode":                 cred.ModelsMode,
+		"session_sticky_keys":         sessionStickyKeysEnabled(cred.SessionStickyKeys),
+		"billable":                    enabledByDefault(cred.Billable),
+		"enabled":                     cred.Enabled,
+		"updated_at":                  cred.UpdatedAt,
+	}
+	if setModelFilter {
+		fields["model_filter"] = cred.ModelFilter.Normalize()
+	}
 	update := bson.M{
-		"$set": bson.M{
-			"type":                        cred.Type,
-			"api_keys":                    cred.APIKeys,
-			"base_url":                    cred.BaseURL,
-			"api_version":                 cred.APIVersion,
-			"backend":                     cred.Backend,
-			"auth_type":                   cred.AuthType,
-			"api_mode":                    cred.APIMode,
-			"vertex_project":              cred.VertexProject,
-			"vertex_location":             cred.VertexLocation,
-			"service_account_file":        cred.ServiceAccountFile,
-			"service_account_json":        cred.ServiceAccountJSON,
-			"service_account_json_base64": cred.ServiceAccountJSONBase64,
-			"gcp_scope":                   cred.GCPScope,
-			"proxy_url":                   cred.ProxyURL,
-			"api_key_proxy_urls":          cred.APIKeyProxyURLs,
-			"models":                      cred.Models,
-			"models_mode":                 cred.ModelsMode,
-			"session_sticky_keys":         sessionStickyKeysEnabled(cred.SessionStickyKeys),
-			"billable":                    enabledByDefault(cred.Billable),
-			"enabled":                     cred.Enabled,
-			"updated_at":                  cred.UpdatedAt,
-		},
+		"$set": fields,
 		"$setOnInsert": bson.M{
 			"created_at": cred.CreatedAt,
 		},
 	}
-	_, err := s.collection.UpdateOne(ctx, mongoCredentialIDFilter{ID: normalizeCredentialName(cred.Name)}, update, options.UpdateOne().SetUpsert(true))
-	if err != nil {
-		return fmt.Errorf("upsert provider credential: %w", err)
+	result := s.collection.FindOneAndUpdate(ctx, mongoCredentialIDFilter{ID: normalizeCredentialName(cred.Name)}, update, options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After))
+	if err := result.Err(); err != nil {
+		return nil, fmt.Errorf("upsert provider credential: %w", err)
 	}
-	return nil
+	var doc mongoCredentialDocument
+	if err := result.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("read upserted provider credential: %w", err)
+	}
+	effective := credentialFromMongo(doc)
+	return &effective, nil
 }
 
 func (s *MongoDBCredentialStore) Delete(ctx context.Context, name string) error {
@@ -213,6 +228,7 @@ func credentialFromMongo(doc mongoCredentialDocument) ManagedProviderCredential 
 		GCPScope:                 doc.GCPScope,
 		ProxyURL:                 doc.ProxyURL,
 		ModelsMode:               doc.ModelsMode,
+		ModelFilter:              doc.ModelFilter.Normalize(),
 		SessionStickyKeys:        doc.SessionStickyKeys,
 		Billable:                 doc.Billable,
 		Enabled:                  doc.Enabled,

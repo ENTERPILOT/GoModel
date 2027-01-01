@@ -116,7 +116,7 @@ func TestValidateCredential_ModelsMode(t *testing.T) {
 func TestCredentialStoresRoundTripModelsMode(t *testing.T) {
 	runCredentialStoreSuite(t, func(t *testing.T, store CredentialStore) {
 		ctx := context.Background()
-		require.NoError(t, store.Upsert(ctx, ManagedProviderCredential{
+		requireUpsert(t)(store.Upsert(ctx, ManagedProviderCredential{
 			Name:       "openrouter",
 			Type:       "openrouter",
 			Models:     []string{"qwen/qwen3-vl-8b-instruct"},
