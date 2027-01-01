@@ -112,6 +112,8 @@ console.log(usage);
 
 - **Verwalteter API-Key** – der an den Key gebundene `user_path` wird verwendet. Es sind keine
   Parameter nötig, und der Inhaber des Keys kann nichts außerhalb seines eigenen Teilbaums lesen.
+  Ein Key ohne gebundenen `user_path` benötigt `admin`-Zugriff, um `/v1/usage` abzufragen (und
+  kann dann `X-GoModel-User-Path` übergeben, standardmäßig `/`).
 - **Master-Key (oder Unsafe-Modus)** – Übergib `X-GoModel-User-Path`, um einen Pfad
   auszuwählen, oder lasse den Header weg, um `/` (alles) zu sehen:
 
@@ -282,4 +284,5 @@ nichts kostet und kein Kontingent verbraucht.
 | ------ | ---------------------------------------------------------------------- |
 | 400    | Fehlerhaftes `start_date`/`end_date`/`days`, umgekehrter Bereich, ein Bereich über 365 Tage oder ungültiger User Path |
 | 401    | Fehlender oder ungültiger API-Key (wenn Authentifizierung konfiguriert ist) |
+| 403    | Ungebundener verwalteter Key ohne `admin`-Zugriff (`usage_scope_required`), oder der API-Zugriff verweigert `/v1/usage` |
 | 503    | Der Usage- oder Budget-Speicher konnte nicht gelesen werden (`usage_status_failed`) |
