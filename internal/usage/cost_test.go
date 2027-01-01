@@ -847,6 +847,80 @@ func TestCalculateGranularCost_OpenAICompatibleProvidersDefaultMappings(t *testi
 	}
 }
 
+// TestCalculateGranularCost_AnthropicUsageOnHostingProviders covers bedrock
+// (Converse), vertex (api_mode: anthropic) and opencode_go (/messages models).
+// Their adapters report Anthropic's usage shape: cache reads and writes are
+// counted beside the input tokens, so each needs its own rate on top of the
+// base input cost. Previously these rows fell back to the OpenAI mappings and
+// the cache tokens were priced at $0. Their other models, every other provider
+// type, and rows without the Anthropic cache keys must keep their cost.
+func TestCalculateGranularCost_AnthropicUsageOnHostingProviders(t *testing.T) {
+	pricing := &core.ModelPricing{
+		InputPerMtok:       new(3.0),
+		CachedInputPerMtok: new(0.30),
+		CacheWritePerMtok:  new(3.75),
+	}
+	const unmapped = "unmapped token field: cache_creation_input_tokens; unmapped token field: cache_read_input_tokens"
+	readAndWrite := map[string]any{
+		"cache_read_input_tokens":     1_000_000,
+		"cache_creation_input_tokens": 1_000_000,
+	}
+
+	tests := []struct {
+		name       string
+		provider   string
+		rawData    map[string]any
+		wantCost   float64
+		wantCaveat string
+	}{
+		// 1M input * 3.0 + 1M cache read * 0.30 + 1M cache write * 3.75.
+		{name: "anthropic is the reference", provider: "anthropic", rawData: readAndWrite, wantCost: 7.05},
+		{name: "vertex", provider: "vertex", rawData: readAndWrite, wantCost: 7.05},
+		{name: "opencode_go", provider: "opencode_go", rawData: readAndWrite, wantCost: 7.05},
+		{name: "bedrock stream", provider: "bedrock", rawData: readAndWrite, wantCost: 7.05},
+		{
+			// Non-streaming Converse responses repeat the write count under
+			// Bedrock's own name; it is one count, charged once.
+			name:     "bedrock with its legacy write key",
+			provider: "bedrock",
+			rawData: map[string]any{
+				"cache_read_input_tokens":     1_000_000,
+				"cache_creation_input_tokens": 1_000_000,
+				"cache_write_input_tokens":    1_000_000,
+			},
+			wantCost: 7.05,
+		},
+		{name: "bedrock legacy write key alone", provider: "bedrock", rawData: map[string]any{"cache_write_input_tokens": 1_000_000}, wantCost: 6.75},
+		{
+			// The Responses surface also reports the read in the OpenAI shape.
+			name:     "vertex read reported under both names",
+			provider: "vertex",
+			rawData:  map[string]any{"cache_read_input_tokens": 1_000_000, "prompt_cached_tokens": 1_000_000},
+			wantCost: 3.30,
+		},
+
+		// Unchanged: OpenAI-shaped usage on the same types, where the cached
+		// tokens are part of the input tokens.
+		{name: "bedrock without cache usage", provider: "bedrock", wantCost: 3.0},
+		{name: "bedrock with zero cache counts", provider: "bedrock", rawData: map[string]any{"cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}, wantCost: 3.0},
+		{name: "vertex OpenAI-shaped cache read", provider: "vertex", rawData: map[string]any{"prompt_cached_tokens": 1_000_000}, wantCost: 0.30},
+		{name: "opencode_go OpenAI-shaped cache read", provider: "opencode_go", rawData: map[string]any{"prompt_cached_tokens": 1_000_000}, wantCost: 0.30},
+
+		// Unchanged: other types are not known to count cache tokens beside
+		// the input, so the Anthropic keys alone do not re-price them.
+		{name: "openai", provider: "openai", rawData: readAndWrite, wantCost: 3.0, wantCaveat: unmapped},
+		{name: "unlisted OpenAI-compatible type", provider: "azure", rawData: readAndWrite, wantCost: 3.0, wantCaveat: unmapped},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := CalculateGranularCost(1_000_000, 0, tt.rawData, tt.provider, pricing)
+			assertCostNear(t, "InputCost", got.InputCost, tt.wantCost)
+			assertCostNear(t, "TotalCost", got.TotalCost, tt.wantCost)
+			require.Equal(t, tt.wantCaveat, got.Caveat)
+		})
+	}
+}
+
 // TestCalculateGranularCost_DeepSeekTopLevelCacheFields is a regression test for
 // issue #435. DeepSeek does not use the nested prompt_tokens_details.cached_tokens
 // field; it reports top-level prompt_cache_hit_tokens / prompt_cache_miss_tokens,
