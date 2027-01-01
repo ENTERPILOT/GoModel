@@ -3,6 +3,10 @@ package providers
 import (
 	"bytes"
 	"io"
+
+	"github.com/tidwall/gjson"
+
+	"github.com/enterpilot/gomodel/internal/streaming"
 )
 
 var responsesDoneMarker = []byte("data: [DONE]\n\n")
@@ -11,12 +15,10 @@ var responsesDoneMarker = []byte("data: [DONE]\n\n")
 // the field name with or without a space before the value.
 var responsesDoneLines = [][]byte{[]byte("data: [DONE]"), []byte("data:[DONE]")}
 
-var responsesDataPrefix = []byte("data:")
-
 var responsesCompletionPatterns = [][]byte{
-	[]byte(`"type":"response.completed"`),
-	[]byte(`"type":"response.done"`),
-	[]byte(`"type":"response.incomplete"`),
+	[]byte(`response.completed"`),
+	[]byte(`response.done"`),
+	[]byte(`response.incomplete"`),
 }
 
 // EnsureResponsesDone normalizes Responses API streams so clients always receive
@@ -37,9 +39,12 @@ func EnsureResponsesDone(stream io.ReadCloser) io.ReadCloser {
 type responsesDoneWrapper struct {
 	io.ReadCloser
 	lineBuf                    []byte
+	lineOversized              bool
 	pending                    []byte
 	sawDone                    bool
-	eventCompletedCandidate    bool
+	eventData                  []byte
+	eventHasData               bool
+	eventOversized             bool
 	completedEventReadyForDone bool
 	atEventBoundary            bool
 	currentLineAtEventBoundary bool
@@ -75,6 +80,9 @@ func (w *responsesDoneWrapper) Read(p []byte) (int, error) {
 
 		missingSuffix := w.synthesizeDoneSuffix()
 		if len(missingSuffix) == 0 {
+			// The upstream has ended. Do not reprocess a final data line
+			// on the caller's next Read when EOF arrived with bytes.
+			w.emitted = true
 			if n > 0 {
 				return n, nil
 			}
@@ -106,25 +114,54 @@ func (w *responsesDoneWrapper) trackStream(data []byte) {
 			continue
 		}
 
-		w.lineBuf = append(w.lineBuf, data[start:i]...)
-		w.processLine(w.lineBuf)
-		w.lineBuf = w.lineBuf[:0]
+		w.appendLinePart(data[start:i])
+		if w.lineOversized {
+			w.discardEventData()
+			w.completedEventReadyForDone = false
+			w.atEventBoundary = false
+			w.lineOversized = false
+		} else {
+			w.processLine(w.lineBuf)
+		}
+		if cap(w.lineBuf) > 64*1024 {
+			w.lineBuf = nil
+		} else {
+			w.lineBuf = w.lineBuf[:0]
+		}
 		start = i + 1
 		w.currentLineAtEventBoundary = w.atEventBoundary
 	}
 
 	if start < len(data) {
-		w.lineBuf = append(w.lineBuf, data[start:]...)
+		w.appendLinePart(data[start:])
 	}
+}
+
+func (w *responsesDoneWrapper) appendLinePart(part []byte) {
+	if w.lineOversized {
+		return
+	}
+	if len(part) > streaming.MaxObservedEventBytes-len(w.lineBuf) {
+		w.lineBuf = nil
+		w.lineOversized = true
+		return
+	}
+	w.lineBuf = append(w.lineBuf, part...)
 }
 
 func (w *responsesDoneWrapper) processLine(line []byte) {
 	line = bytes.TrimSuffix(line, []byte("\r"))
 	if len(line) == 0 {
-		if w.eventCompletedCandidate {
-			w.completedEventReadyForDone = true
+		if w.eventHasData {
+			w.completedEventReadyForDone = !w.eventOversized && isCompletedEventData(w.eventData)
 		}
-		w.eventCompletedCandidate = false
+		if cap(w.eventData) > 64*1024 {
+			w.eventData = nil
+		} else {
+			w.eventData = w.eventData[:0]
+		}
+		w.eventHasData = false
+		w.eventOversized = false
 		w.atEventBoundary = true
 		return
 	}
@@ -138,26 +175,27 @@ func (w *responsesDoneWrapper) processLine(line []byte) {
 		w.sawDone = true
 	}
 
-	if bytes.HasPrefix(line, responsesDataPrefix) {
-		if isCompletedDataLine(line) {
-			w.eventCompletedCandidate = true
-		}
+	if data, ok := streaming.ParseDataLine(line); ok {
+		w.appendEventData(data)
 	}
 
 	w.atEventBoundary = false
 }
 
 func (w *responsesDoneWrapper) synthesizeDoneSuffix() []byte {
-	if w.sawDone {
+	if w.sawDone || w.lineOversized || w.eventOversized {
 		return nil
 	}
 
-	if w.eventCompletedCandidate && len(w.lineBuf) == 0 {
-		return append([]byte{'\n'}, responsesDoneMarker...)
-	}
-
-	if isCompletedDataLine(w.lineBuf) {
-		return append([]byte("\n\n"), responsesDoneMarker...)
+	if len(w.lineBuf) == 0 {
+		if w.eventHasData && isCompletedEventData(w.eventData) {
+			return append([]byte{'\n'}, responsesDoneMarker...)
+		}
+	} else if data, ok := streaming.ParseDataLine(w.lineBuf); ok {
+		w.appendEventData(data)
+		if isCompletedEventData(w.eventData) {
+			return append([]byte("\n\n"), responsesDoneMarker...)
+		}
 	}
 
 	if !w.completedEventReadyForDone {
@@ -206,18 +244,54 @@ func doneLineRemainder(line []byte) ([]byte, bool) {
 	return nil, false
 }
 
-func isCompletedDataLine(line []byte) bool {
-	line = bytes.TrimSuffix(line, []byte("\r"))
-	if !bytes.HasPrefix(line, responsesDataPrefix) {
-		return false
+// appendEventData joins data fields exactly as the SSE event parser does.
+// Beyond the shared event limit, pass bytes through without synthesizing DONE
+// from an unvalidated event. A following event can still complete the stream.
+func (w *responsesDoneWrapper) appendEventData(data []byte) {
+	if w.eventOversized {
+		return
 	}
+	separator := 0
+	if w.eventHasData {
+		separator = 1
+	}
+	if len(data) > streaming.MaxObservedEventBytes-len(w.eventData)-separator {
+		w.discardEventData()
+		return
+	}
+	if separator > 0 {
+		w.eventData = append(w.eventData, '\n')
+	}
+	w.eventData = append(w.eventData, data...)
+	w.eventHasData = true
+}
 
-	payload := line[len(responsesDataPrefix):]
+func (w *responsesDoneWrapper) discardEventData() {
+	w.eventData = nil
+	w.eventHasData = true
+	w.eventOversized = true
+}
+
+func isCompletedEventData(payload []byte) bool {
+	payload = bytes.Trim(payload, " \t\r\n")
+	// Most deltas cannot terminate a stream. Only validate potential terminal
+	// events, including JSON-escaped spellings of the event type.
+	candidate := bytes.Contains(payload, []byte(`\u00`))
 	for _, pattern := range responsesCompletionPatterns {
 		if bytes.Contains(payload, pattern) {
-			return true
+			candidate = true
+			break
 		}
 	}
-
-	return false
+	// A truncated JSON event or a nested metadata field with a terminal-looking
+	// type is not a reason to synthesize DONE: it would hide a premature EOF.
+	if !candidate || !gjson.ValidBytes(payload) {
+		return false
+	}
+	switch gjson.GetBytes(payload, "type").String() {
+	case "response.completed", "response.done", "response.incomplete":
+		return true
+	default:
+		return false
+	}
 }
