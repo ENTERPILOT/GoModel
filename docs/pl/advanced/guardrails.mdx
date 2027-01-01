@@ -339,6 +339,26 @@ trybie reguły dopasowują się w obrębie jednej części tekstu (części tre�
 części z wynikiem narzędzia); tekst rozdzielony między dwie części nie jest
 dopasowywany.
 
+W fazie response i stream reguły stosują się również do **argumentów wywołań
+narzędzi**: klient je wykonuje, więc reguła obowiązująca dla tekstu asystenta
+obowiązuje dla tego, co model przekazuje narzędziu. W fazie response każda
+wartość tekstowa zdekodowanych argumentów jest osobnym tekstem — klucze,
+liczby i JSON wokół wartości pozostają bez zmian, a `<`, który dostawca
+zapisał jako `\u003c`, nadal jest widziany. Argumenty, które nie są obiektem ani tablicą JSON, są dopasowywane jako ich
+tekst — ciąg JSON zdekodowany, wszystko inne tak, jak wysyła go dostawca —
+ale nigdy nie są przepisywane, dzięki czemu pozostają poprawnym JSON-em.
+Obiekt powtarzający klucz jest dopasowywany tak, jak wysyła go dostawca,
+więc escapowany `<` w nim nie jest widziany; on też nigdy nie jest
+przepisywany. W streamie okno
+argumentów każdego wywołania jest dopasowywane tak, jak dostawca je wysyła,
+tylko wewnątrz literałów łańcuchowych JSON; kontekst literału jest przenoszony
+z wcześniejszych okien wywołania, więc wartość dłuższa niż okno jest
+dopasowywana w całości. Zamiennik jest zapisywany w formie escape JSON,
+liczba ani struktura JSON nigdy nie są dotykane, a dopasowanie nigdy nie
+rozcina escape JSON; klucz może jednak zostać przemianowany, a escapowany
+`<` nie jest widziany. `block` i `respond` buforują strumień i decydują na
+dekodowanych argumentach.
+
 **Fazy:** prompt, response, stream. **Edytuje treść:** tak.
 
 #### Ustawienia
@@ -348,7 +368,7 @@ dopasowywany.
 | `rules` | Tak | | Jedna reguła na linię w postaci `find => replace` (separatorem jest ` => ` ze spacjami; zamiennik może być pusty). Puste linie i linie zaczynające się od `#` są ignorowane. `\n`, `\t` i `\\` są rozpoznawane po obu stronach w trybie literal i po stronie zamiennika w trybie regex. |
 | `mode` | Nie | `literal` | `literal` dopasowuje tekst dokładnie tak, jak go zapisano; `regex` używa składni Go RE2 z odwołaniami do grup `$1`, `$2` w zamienniku (`$$` dla dosłownego znaku dolara). |
 | `case_insensitive` | Nie | `false` | Dopasowuje bez względu na wielkość liter. |
-| `roles` | Nie | `["user"]` | Wiadomości promptu, do których stosowane są reguły: `system` (obejmuje developer), `user`, `assistant`, `tool`. W fazie response celem jest zawsze tekst asystenta. |
+| `roles` | Nie | `["user"]` | Wiadomości promptu, do których stosowane są reguły: `system` (obejmuje developer), `user`, `assistant`, `tool`. W fazie response celem jest zawsze tekst asystenta i argumenty wywołań narzędzi. |
 | `on_match` | Nie | `replace` | `replace` podstawia; `block` odrzuca z błędem; `respond` odpowiada treścią `message` jako odpowiedzią asystenta; `warn` kontynuuje i zapisuje dopasowanie. Tylko `replace` edytuje tekst. |
 | `message` | Nie | `Request blocked by policy` dla `block` i `respond`, brak dla `warn` | Komunikat błędu dla `block`, odpowiedź asystenta dla `respond`, notatka w logu requestów dla `warn`. `warn` zapisuje notatkę tylko wtedy, gdy ją ustawisz, więc wynik nie jest oznaczany w dashboardzie jako blokada. |
 | `block_status` | Nie | domyślna dla fazy | Jeden kod statusu HTTP z zakresu 400–599 dla `block`, na przykład `403`. Pusta wartość oznacza 400 przy zablokowaniu promptu i 502 przy zablokowaniu odpowiedzi. |
@@ -650,7 +670,7 @@ docker run -d -p 5002:3000 ghcr.io/data-privacy-stack/presidio-analyzer:latest
 | `score_threshold` | Nie | domyślna analizatora | Minimalna pewność, od 0 do 1. Podnieś ją, gdy zwykłe słowa są brane za imiona lub daty. |
 | `allow_list` | Nie | | Dokładne słowa nigdy nietraktowane jako dane osobowe: nazwy produktów, Twoja firma. |
 | `ad_hoc_recognizers` | Nie | | Tablica JSON rozpoznawaczy wzorców Presidio (`supported_entity` plus `patterns` lub `deny_list`) dla Twoich własnych identyfikatorów. |
-| `roles` | Nie | `["user", "assistant", "tool"]` | Analizowane wiadomości promptu, łącznie z tekstem wyników narzędzi, argumentami wywołań narzędzi i reasoningiem odtwarzanych tur asystenta. W fazie response zawsze analizowane są tekst asystenta i argumenty wywołań narzędzi. |
+| `roles` | Nie | `["user", "assistant", "tool"]` | Analizowane wiadomości promptu, łącznie z tekstem wyników narzędzi, argumentami wywołań narzędzi i reasoningiem odtwarzanych tur asystenta. W fazie response zawsze analizowane są tekst asystenta i argumenty wywołań narzędzi. Analizowane są tylko argumenty będące obiektem lub tablicą JSON, wartość po wartości; obiekt powtarzający klucz powoduje niepowodzenie fazy, więc decyduje `fail_mode`. |
 | `action` | Nie | `anonymize` | `anonymize` przepisuje wartości; `block` odrzuca z błędem; `respond` odpowiada treścią `message` jako odpowiedzią asystenta; `warn` kontynuuje i zapisuje typy encji. |
 | `operator` | Nie | `replace` | Jak `anonymize` przepisuje wartość: `replace` – numerowanym placeholderem (`<PERSON_1>`, tym samym dla każdego wystąpienia tej wartości w requeście), `mask` – znakiem `*` za każdy znak, `redact` (usunięcie), `hash` (SHA-256). |
 | `placeholder_format` | Nie | `<{entity}_{n}>` | Jak `replace` zapisuje placeholder. `{entity}` to typ encji, `{n}` jej numer; format musi zaczynać się i kończyć znakiem interpunkcyjnym i mieć coś pomiędzy nimi. |
