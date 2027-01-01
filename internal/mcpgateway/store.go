@@ -12,7 +12,25 @@ import (
 	"github.com/goccy/go-json"
 
 	"github.com/enterpilot/gomodel/config"
+	"github.com/enterpilot/gomodel/internal/httpclient"
 )
+
+// ValidationError reports a managed MCP server definition rejected by
+// input or destination validation.
+type ValidationError struct {
+	Field string
+	Err   error
+}
+
+func (e *ValidationError) Error() string { return e.Err.Error() }
+
+func (e *ValidationError) Unwrap() error { return e.Err }
+
+// IsValidationError reports whether err is a *ValidationError.
+func IsValidationError(err error) bool {
+	_, ok := errors.AsType[*ValidationError](err)
+	return ok
+}
 
 // ErrNotFound indicates a requested managed MCP server was not found.
 var ErrNotFound = errors.New("mcp server not found")
@@ -48,6 +66,7 @@ type ManagedServer struct {
 	UserPaths           []string          `json:"user_paths,omitempty"`
 	DisallowedUserPaths []string          `json:"disallowed_user_paths,omitempty"`
 	ToolTimeoutSeconds  int               `json:"tool_timeout_seconds,omitempty"`
+	PublicOnly          bool              `json:"-"`
 	CreatedAt           time.Time         `json:"created_at"`
 	UpdatedAt           time.Time         `json:"updated_at"`
 }
@@ -84,10 +103,30 @@ func (m *ManagedServer) Validate() error {
 	if err := config.ValidateMCPServerConfig(&cfg); err != nil {
 		return err
 	}
+	if err := httpclient.ValidateStaticEndpointURL(cfg.URL, false); err != nil {
+		return &ValidationError{Field: "url", Err: fmt.Errorf("invalid url: %w", err)}
+	}
 	m.Transport = cfg.Transport
 	m.URL = cfg.URL
 	m.UserPaths = cfg.UserPaths
 	m.DisallowedUserPaths = cfg.DisallowedUserPaths
+	return nil
+}
+
+// ValidateServerDestination stamps server.PublicOnly for ctx relative to
+// previous and verifies that server.URL is permitted for the caller (always
+// refusing link-local and reserved addresses, and requiring a public address
+// when a restricted caller introduces or changes url).
+func ValidateServerDestination(ctx context.Context, previous *ManagedServer, server *ManagedServer) error {
+	if config.SecretReferencesRestricted(ctx) {
+		urlChanged := previous == nil || strings.TrimSpace(previous.URL) != strings.TrimSpace(server.URL)
+		server.PublicOnly = urlChanged || previous.PublicOnly
+	} else {
+		server.PublicOnly = false
+	}
+	if err := httpclient.ValidateEndpointURL(ctx, server.URL, server.PublicOnly); err != nil {
+		return &ValidationError{Field: "url", Err: fmt.Errorf("invalid url: %w", err)}
+	}
 	return nil
 }
 
@@ -111,6 +150,7 @@ func (m ManagedServer) Spec() ServerSpec {
 		DisallowedUserPaths: normalizeUserPaths(m.DisallowedUserPaths),
 		ToolTimeout:         timeout,
 		Managed:             false,
+		PublicOnly:          m.PublicOnly,
 	}
 }
 

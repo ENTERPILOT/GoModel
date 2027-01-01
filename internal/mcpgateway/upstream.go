@@ -20,6 +20,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/enterpilot/gomodel/internal/httpclient"
 	"github.com/enterpilot/gomodel/internal/version"
 )
 
@@ -338,6 +339,12 @@ func (u *upstream) dialClient(probe *connectProbe, requests context.Context) *ht
 	base := u.httpClient
 	if base == nil {
 		base = http.DefaultClient
+	}
+	if !u.spec.Managed {
+		base = httpclient.GuardClient(base, httpclient.DialGuardPolicy{
+			PublicOnly: u.spec.PublicOnly,
+			TrustProxy: true,
+		})
 	}
 	transport := base.Transport
 	if transport == nil {

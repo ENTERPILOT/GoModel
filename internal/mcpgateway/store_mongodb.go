@@ -27,6 +27,7 @@ type mongoMCPServerDocument struct {
 	UserPaths           []string          `bson:"user_paths,omitempty"`
 	DisallowedUserPaths []string          `bson:"disallowed_user_paths,omitempty"`
 	ToolTimeoutSeconds  int               `bson:"tool_timeout_seconds,omitempty"`
+	PublicOnly          bool              `bson:"public_only,omitempty"`
 	CreatedAt           time.Time         `bson:"created_at"`
 	UpdatedAt           time.Time         `bson:"updated_at"`
 }
@@ -145,6 +146,7 @@ func mongoMCPServerFields(server ManagedServer) bson.M {
 		"user_paths":            server.UserPaths,
 		"disallowed_user_paths": server.DisallowedUserPaths,
 		"tool_timeout_seconds":  server.ToolTimeoutSeconds,
+		"public_only":           server.PublicOnly,
 		"updated_at":            server.UpdatedAt,
 	}
 }
@@ -189,6 +191,7 @@ func managedServerFromMongo(doc mongoMCPServerDocument) ManagedServer {
 		Description:        doc.Description,
 		Enabled:            doc.Enabled,
 		ToolTimeoutSeconds: doc.ToolTimeoutSeconds,
+		PublicOnly:         doc.PublicOnly,
 		CreatedAt:          doc.CreatedAt.UTC(),
 		UpdatedAt:          doc.UpdatedAt.UTC(),
 	}

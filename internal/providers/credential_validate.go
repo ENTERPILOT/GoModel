@@ -1,6 +1,8 @@
 package providers
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -260,4 +262,146 @@ func validateCredentialAPIKeyProxyURLs(cred ManagedProviderCredential) error {
 		return credentialFieldError(CredentialFieldProxyURL, "%s", err.Error())
 	}
 	return nil
+}
+
+// credentialPublicOnly reports whether cred must connect exclusively to public
+// endpoints: true when saved under restricted secret references and the save
+// creates the row, preserves an already public-only row, or edits where the
+// provider connects.
+func credentialPublicOnly(ctx context.Context, previous, cred *ManagedProviderCredential) bool {
+	if !config.SecretReferencesRestricted(ctx) {
+		return false
+	}
+	if previous == nil || previous.PublicOnly {
+		return true
+	}
+	return credentialEndpointChanged(previous, cred)
+}
+
+func credentialEndpointChanged(previous, cred *ManagedProviderCredential) bool {
+	if !strings.EqualFold(strings.TrimSpace(previous.Type), strings.TrimSpace(cred.Type)) ||
+		strings.TrimSpace(previous.BaseURL) != strings.TrimSpace(cred.BaseURL) ||
+		!strings.EqualFold(strings.TrimSpace(previous.Backend), strings.TrimSpace(cred.Backend)) {
+		return true
+	}
+	knownProxies := make(map[string]struct{}, len(previous.APIKeyProxyURLs)+1)
+	if p := strings.TrimSpace(previous.ProxyURL); p != "" {
+		knownProxies[p] = struct{}{}
+	}
+	for _, p := range previous.APIKeyProxyURLs {
+		if p = strings.TrimSpace(p); p != "" {
+			knownProxies[p] = struct{}{}
+		}
+	}
+	if p := strings.TrimSpace(cred.ProxyURL); p != "" {
+		if _, ok := knownProxies[p]; !ok {
+			return true
+		}
+	}
+	for _, p := range cred.APIKeyProxyURLs {
+		if p = strings.TrimSpace(p); p != "" {
+			if _, ok := knownProxies[p]; !ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// validateCredentialDestinations checks resolved base_url and proxy_url values
+// against the SSRF address policy: link-local, metadata, unspecified,
+// multicast, and reserved addresses are always refused, and non-public
+// addresses are refused when publicOnly is true. Proxy URLs are never echoed
+// because they may carry credentials.
+func validateCredentialDestinations(ctx context.Context, cred ManagedProviderCredential, schema CredentialSchema, publicOnly bool) error {
+	baseURL := strings.TrimSpace(cred.BaseURL)
+	if baseURL != "" {
+		providerType := strings.ToLower(strings.TrimSpace(cred.Type))
+		isBedrockRegion := (providerType == "bedrock" || providerType == "bedrock-mantle") &&
+			!strings.Contains(baseURL, "://") && IsBedrockDestination(baseURL)
+		if !isBedrockRegion {
+			if err := httpclient.ValidateEndpointURL(ctx, baseURL, publicOnly); err != nil {
+				return credentialFieldError(CredentialFieldBaseURL, "base URL %s", destinationErrorReason(err))
+			}
+		}
+	} else if publicOnly && strings.TrimSpace(schema.DefaultBaseURL) != "" {
+		if err := httpclient.ValidateStaticEndpointURL(schema.DefaultBaseURL, true); err != nil {
+			return credentialFieldError(CredentialFieldBaseURL, "a public base URL is required for provider type %q", cred.Type)
+		}
+	}
+	if proxy := strings.TrimSpace(cred.ProxyURL); proxy != "" {
+		u, err := httpclient.ParseProxyURL(proxy)
+		if err != nil {
+			return credentialFieldError(CredentialFieldProxyURL, "%s", err.Error())
+		}
+		if err := httpclient.ValidateDestinationHost(ctx, u.Hostname(), publicOnly); err != nil {
+			return credentialFieldError(CredentialFieldProxyURL, "proxy URL %s", destinationErrorReason(err))
+		}
+	}
+	for i, raw := range cred.APIKeyProxyURLs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		u, err := httpclient.ParseProxyURL(raw)
+		if err != nil {
+			return credentialFieldError(CredentialFieldProxyURL, "proxy of API key %d: %s", i+1, err.Error())
+		}
+		if err := httpclient.ValidateDestinationHost(ctx, u.Hostname(), publicOnly); err != nil {
+			return credentialFieldError(CredentialFieldProxyURL, "proxy of API key %d %s", i+1, destinationErrorReason(err))
+		}
+	}
+	return nil
+}
+
+func destinationErrorReason(err error) string {
+	switch {
+	case errors.Is(err, httpclient.ErrLinkLocalAddress):
+		return "must not target a link-local or reserved address"
+	case errors.Is(err, httpclient.ErrNonPublicAddress):
+		return "must target a public address"
+	default:
+		return "is invalid: " + err.Error()
+	}
+}
+
+// ValidateCredentialUpsert checks destination restrictions and literal
+// endpoint/proxy reachability before persistence, so handler-level checks and
+// service-level saves enforce the same rules.
+func ValidateCredentialUpsert(ctx context.Context, previous, cred *ManagedProviderCredential, schema CredentialSchema) error {
+	if err := config.CheckSecretDestinations(ctx, CredentialSecretEntity, cred.Name, credentialDestinations(previous, cred), credentialSecretValues(cred)); err != nil {
+		return err
+	}
+	cred.PublicOnly = credentialPublicOnly(ctx, previous, cred)
+	if config.SecretReferencesRestricted(ctx) && hasAddedCredentialReference(credentialSecretValues(previous), credentialSecretValues(cred)) {
+		return nil
+	}
+	literal := cloneCredential(*cred)
+	if config.HasSecretReference(literal.BaseURL) || config.HasUnresolvedPlaceholder(literal.BaseURL) {
+		literal.BaseURL = ""
+	}
+	if config.HasSecretReference(literal.ProxyURL) || config.HasUnresolvedPlaceholder(literal.ProxyURL) {
+		literal.ProxyURL = ""
+	}
+	for i := range literal.APIKeyProxyURLs {
+		if config.HasSecretReference(literal.APIKeyProxyURLs[i]) || config.HasUnresolvedPlaceholder(literal.APIKeyProxyURLs[i]) {
+			literal.APIKeyProxyURLs[i] = ""
+		}
+	}
+	return validateCredentialDestinations(ctx, literal, schema, cred.PublicOnly)
+}
+
+func hasAddedCredentialReference(previous, saved []string) bool {
+	probe := config.NewSecrets()
+	key := config.SecretKey{Entity: CredentialSecretEntity, ID: "probe", Field: "value"}
+	restrictedCtx := config.RestrictSecretReferences(context.Background())
+	for _, value := range saved {
+		if !config.HasSecretReference(value) {
+			continue
+		}
+		if _, err := probe.StoreSecret(restrictedCtx, key, value, previous); err != nil {
+			return true
+		}
+	}
+	return false
 }

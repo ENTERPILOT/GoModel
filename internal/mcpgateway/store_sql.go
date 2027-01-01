@@ -28,6 +28,7 @@ var sqlTable = `CREATE TABLE IF NOT EXISTS mcp_servers (
 	user_paths TEXT NOT NULL DEFAULT '[]',
 	disallowed_user_paths TEXT NOT NULL DEFAULT '[]',
 	tool_timeout_seconds INTEGER NOT NULL DEFAULT 0,
+	public_only ` + sqlx.TypeBool + ` NOT NULL DEFAULT FALSE,
 	created_at ` + sqlx.TypeInt64 + ` NOT NULL,
 	updated_at ` + sqlx.TypeInt64 + ` NOT NULL
 )`
@@ -41,10 +42,11 @@ var sqlIndexes = []string{
 var sqlMigrations = []string{
 	`ALTER TABLE mcp_servers ADD COLUMN display_name TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE mcp_servers ADD COLUMN disallowed_user_paths TEXT NOT NULL DEFAULT '[]'`,
+	`ALTER TABLE mcp_servers ADD COLUMN public_only ` + sqlx.TypeBool + ` NOT NULL DEFAULT FALSE`,
 }
 
 const selectMCPServerColumns = `name, display_name, url, transport, headers, description, enabled, ` +
-	`allowed_tools, disallowed_tools, user_paths, disallowed_user_paths, tool_timeout_seconds, created_at, updated_at`
+	`allowed_tools, disallowed_tools, user_paths, disallowed_user_paths, tool_timeout_seconds, public_only, created_at, updated_at`
 
 // NewSQLStore creates the mcp_servers table and indexes if needed.
 func NewSQLStore(ctx context.Context, db sqlx.DB) (*SQLStore, error) {
@@ -139,9 +141,9 @@ func (s *SQLStore) Upsert(ctx context.Context, server ManagedServer) error {
 	_, err = s.db.Exec(ctx, `
 		INSERT INTO mcp_servers (
 			name, display_name, url, transport, headers, description, enabled,
-			allowed_tools, disallowed_tools, user_paths, disallowed_user_paths, tool_timeout_seconds, created_at, updated_at
+			allowed_tools, disallowed_tools, user_paths, disallowed_user_paths, tool_timeout_seconds, public_only, created_at, updated_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET
 			display_name = excluded.display_name,
 			url = excluded.url,
@@ -154,6 +156,7 @@ func (s *SQLStore) Upsert(ctx context.Context, server ManagedServer) error {
 			user_paths = excluded.user_paths,
 			disallowed_user_paths = excluded.disallowed_user_paths,
 			tool_timeout_seconds = excluded.tool_timeout_seconds,
+			public_only = excluded.public_only,
 			updated_at = excluded.updated_at
 	`,
 		strings.TrimSpace(server.Name),
@@ -168,6 +171,7 @@ func (s *SQLStore) Upsert(ctx context.Context, server ManagedServer) error {
 		encoded.paths,
 		encoded.disallowedPaths,
 		server.ToolTimeoutSeconds,
+		server.PublicOnly,
 		server.CreatedAt.Unix(),
 		server.UpdatedAt.Unix(),
 	)
@@ -187,7 +191,7 @@ func (s *SQLStore) Update(ctx context.Context, server ManagedServer) error {
 		UPDATE mcp_servers SET
 			display_name = ?, url = ?, transport = ?, headers = ?, description = ?, enabled = ?,
 			allowed_tools = ?, disallowed_tools = ?, user_paths = ?, disallowed_user_paths = ?,
-			tool_timeout_seconds = ?, updated_at = ?
+			tool_timeout_seconds = ?, public_only = ?, updated_at = ?
 		WHERE name = ?
 	`,
 		server.DisplayName,
@@ -201,6 +205,7 @@ func (s *SQLStore) Update(ctx context.Context, server ManagedServer) error {
 		encoded.paths,
 		encoded.disallowedPaths,
 		server.ToolTimeoutSeconds,
+		server.PublicOnly,
 		server.UpdatedAt.Unix(),
 		strings.TrimSpace(server.Name),
 	)
@@ -265,6 +270,7 @@ func scanSQLMCPServer(scanner sqlx.Row) (ManagedServer, error) {
 		&userPaths,
 		&disallowedUserPaths,
 		&server.ToolTimeoutSeconds,
+		&server.PublicOnly,
 		&createdAt,
 		&updatedAt,
 	); err != nil {

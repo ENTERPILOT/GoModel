@@ -61,7 +61,7 @@ func keptSecrets(ctx context.Context) []string {
 // repoint. Callers pass no destinations for a new entity: StoreSecret already
 // refuses its references, and it has no stored secrets to keep.
 func CheckSecretDestinations(ctx context.Context, entity, id string, destinations []SecretDestination, values []string) error {
-	if !secretReferencesRestricted(ctx) {
+	if !SecretReferencesRestricted(ctx) {
 		return nil
 	}
 	if len(secretReferenceSet(values)) == 0 && !holdsKeptSecret(values, keptSecrets(ctx)) {

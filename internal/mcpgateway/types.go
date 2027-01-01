@@ -60,6 +60,11 @@ type ServerSpec struct {
 	// admin-store rows with the same name and are read-only in the dashboard.
 	Managed bool
 
+	// PublicOnly restricts outbound connections for this server to globally
+	// routable public addresses, set when a non-master admin introduces or
+	// edits the server's URL.
+	PublicOnly bool
+
 	// oauth supplies the access token of an operator OAuth sign-in; nil
 	// when the server is not signed in. A new sign-in is a new source, so
 	// the spec changes and the manager redials with it.
@@ -108,6 +113,7 @@ func (s ServerSpec) equal(other ServerSpec) bool {
 		slices.Equal(s.DisallowedUserPaths, other.DisallowedUserPaths) &&
 		s.ToolTimeout == other.ToolTimeout &&
 		s.Managed == other.Managed &&
+		s.PublicOnly == other.PublicOnly &&
 		s.oauth == other.oauth
 }
 

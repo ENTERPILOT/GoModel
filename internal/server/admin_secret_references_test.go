@@ -61,7 +61,12 @@ func newSecretRefServer(t *testing.T, masterKey string) (*Server, []secretRefCar
 
 	mcpStore, err := mcpgateway.NewSQLStore(ctx, db)
 	require.NoError(t, err)
-	mcpService, err := mcpgateway.NewService(ctx, mcpgateway.Options{Store: mcpStore})
+	mcpService, err := mcpgateway.NewService(ctx, mcpgateway.Options{
+		Store: mcpStore,
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, context.Canceled
+		})},
+	})
 	require.NoError(t, err)
 	t.Cleanup(mcpService.Close)
 
@@ -122,7 +127,7 @@ func newSecretRefServer(t *testing.T, masterKey string) (*Server, []secretRefCar
 			},
 			repoints: map[string]func(string) string{
 				"url": func(secret string) string {
-					return `{"name":"docs","url":"http://localhost:2/other","headers":{"Authorization":` + strconv.Quote(secret) + `}}`
+					return `{"name":"docs","url":"https://mcp.example.invalid/other","headers":{"Authorization":` + strconv.Quote(secret) + `}}`
 				},
 			},
 			destination: func(t *testing.T) string {
@@ -152,13 +157,13 @@ func newSecretRefServer(t *testing.T, masterKey string) (*Server, []secretRefCar
 					return `{"name":"acme","type":"anthropic","api_keys":[` + strconv.Quote(secret) + `]}`
 				},
 				"base_url": func(secret string) string {
-					return `{"name":"acme","type":"openai","base_url":"http://127.0.0.1:2/v1","api_keys":[` + strconv.Quote(secret) + `]}`
+					return `{"name":"acme","type":"openai","base_url":"https://api.example.invalid/v1","api_keys":[` + strconv.Quote(secret) + `]}`
 				},
 				"backend": func(secret string) string {
 					return `{"name":"acme","type":"openai","backend":"aistudio","api_keys":[` + strconv.Quote(secret) + `]}`
 				},
 				"proxy_url": func(secret string) string {
-					return `{"name":"acme","type":"openai","proxy_url":"http://127.0.0.1:3","api_keys":[` + strconv.Quote(secret) + `]}`
+					return `{"name":"acme","type":"openai","proxy_url":"http://proxy.example.invalid:3128","api_keys":[` + strconv.Quote(secret) + `]}`
 				},
 			},
 			destination: func(t *testing.T) string {
@@ -196,6 +201,10 @@ func newSecretRefServer(t *testing.T, masterKey string) (*Server, []secretRefCar
 	}
 	return srv, carriers
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 func catalogSchema(t *testing.T, catalog *plugins.Catalog, pluginType string) []pluginapi.Field {
 	t.Helper()
@@ -408,4 +417,58 @@ func TestAuthMiddleware_RestrictsSecretReferencesBelowTheMasterKey(t *testing.T)
 			}
 		})
 	}
+}
+
+func TestAdminSSRF_DashboardKeyRejectsNonPublicAndMasterKeyRejectsIMDS(t *testing.T) {
+	srv, _ := newSecretRefServer(t, secretRefMasterKey)
+
+	// Non-master admin key is rejected with 400 when saving loopback, RFC1918,
+	// CGNAT, or link-local endpoints on MCP servers and provider credentials.
+	for _, url := range []string{
+		"http://127.0.0.1:8080/mcp",
+		"http://localhost:8080/mcp",
+		"http://[::1]:8080/mcp",
+		"http://10.0.0.1:8080/mcp",
+		"http://192.168.1.1:8080/mcp",
+		"http://172.16.0.1:8080/mcp",
+		"http://100.100.100.200/mcp",
+		"http://169.254.169.254/latest/meta-data/",
+	} {
+		rec := putAdmin(t, srv, "/admin/mcp-servers", secretRefDashboard,
+			`{"name":"ssrf-mcp","url":`+strconv.Quote(url)+`}`)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, "MCP url %s: %s", url, rec.Body.String())
+
+		rec = putAdmin(t, srv, "/admin/provider-credentials", secretRefDashboard,
+			`{"name":"ssrf-prov","type":"openai","api_keys":["sk-own"],"base_url":`+strconv.Quote(url)+`}`)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, "provider base_url %s: %s", url, rec.Body.String())
+	}
+
+	for _, proxy := range []string{
+		"http://127.0.0.1:3128",
+		"http://localhost:3128",
+		"socks5://10.0.0.2:1080",
+		"http://100.100.100.200:3128",
+		"http://169.254.169.254:3128",
+	} {
+		rec := putAdmin(t, srv, "/admin/provider-credentials", secretRefDashboard,
+			`{"name":"ssrf-proxy","type":"openai","api_keys":["sk-own"],"proxy_url":`+strconv.Quote(proxy)+`}`)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, "provider proxy_url %s: %s", proxy, rec.Body.String())
+	}
+
+	// Master key can save loopback and private network targets, but link-local IMDS stays blocked.
+	rec := putAdmin(t, srv, "/admin/mcp-servers", secretRefMasterKey,
+		`{"name":"local-mcp","url":"http://127.0.0.1:18080/mcp","enabled":false}`)
+	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	rec = putAdmin(t, srv, "/admin/provider-credentials", secretRefMasterKey,
+		`{"name":"local-prov","type":"openai","api_keys":["sk-own"],"base_url":"http://10.0.0.5:8000/v1","proxy_url":"http://127.0.0.1:3128","enabled":false}`)
+	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	rec = putAdmin(t, srv, "/admin/mcp-servers", secretRefMasterKey,
+		`{"name":"imds-mcp","url":"http://169.254.169.254/latest/meta-data/"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+
+	rec = putAdmin(t, srv, "/admin/provider-credentials", secretRefMasterKey,
+		`{"name":"imds-prov","type":"openai","api_keys":["sk-own"],"base_url":"http://169.254.169.254/v1"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 }

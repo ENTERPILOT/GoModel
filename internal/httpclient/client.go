@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/enterpilot/gomodel/egress"
 )
 
 // ClientConfig holds configuration options for creating HTTP clients
@@ -53,6 +55,10 @@ type ClientConfig struct {
 	// process-wide HTTP_PROXY / HTTPS_PROXY / NO_PROXY behaviour; a function
 	// returning nil sends that request directly.
 	Proxy func(*http.Request) (*url.URL, error)
+
+	// DialGuard, when non-nil, checks every resolved peer and proxy target
+	// address before opening a connection.
+	DialGuard *DialGuardPolicy
 }
 
 // getEnvDuration reads a duration from an environment variable, returning the default if not set or invalid.
@@ -272,12 +278,18 @@ func newTransport(config *ClientConfig, state *trustState) *http.Transport {
 	if proxy == nil {
 		proxy = http.ProxyFromEnvironment
 	}
+	dialContext := egress.DialWith((&net.Dialer{
+		Timeout:   config.DialTimeout,
+		KeepAlive: config.KeepAlive,
+	}).DialContext)
+	if config.DialGuard != nil {
+		guard := newDialGuard(*config.DialGuard, config.DialTimeout, config.KeepAlive)
+		dialContext = guard.dial
+		proxy = guard.proxy(proxy)
+	}
 	return &http.Transport{
-		Proxy: proxy,
-		DialContext: (&net.Dialer{
-			Timeout:   config.DialTimeout,
-			KeepAlive: config.KeepAlive,
-		}).DialContext,
+		Proxy:                 proxy,
+		DialContext:           dialContext,
 		MaxIdleConns:          config.MaxIdleConns,
 		MaxIdleConnsPerHost:   config.MaxIdleConnsPerHost,
 		IdleConnTimeout:       config.IdleConnTimeout,

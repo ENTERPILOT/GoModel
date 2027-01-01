@@ -88,6 +88,9 @@ type oauthFlow struct {
 	verifier     string
 	issuer       string
 	issSupported bool
+	// publicOnly records whether the server's OAuth endpoints and own host must
+	// resolve exclusively to public addresses.
+	publicOnly bool
 	config       *oauth2.Config
 	record       oauthRecord
 	expires      time.Time
@@ -163,7 +166,7 @@ func (m *oauthManager) attach(specs []ServerSpec, records map[string]oauthRecord
 			current.adopt(record)
 			spec.oauth = current
 		default:
-			spec.oauth = newOAuthSource(spec.Name, record, m.store, oauthHTTPClient(m.httpClient, spec.URL))
+			spec.oauth = newOAuthSource(spec.Name, record, m.store, oauthHTTPClientWithPolicy(m.httpClient, spec.URL, spec.PublicOnly))
 		}
 		if spec.oauth != nil {
 			sources[spec.Name] = spec.oauth
@@ -354,7 +357,7 @@ func (s *Service) StartOAuth(ctx context.Context, name string, req OAuthStartReq
 }
 
 func (s *Service) startOAuth(ctx context.Context, spec ServerSpec, req OAuthStartRequest, generation uint64) (OAuthStart, error) {
-	httpClient := oauthHTTPClient(s.oauth.httpClient, spec.URL)
+	httpClient := oauthHTTPClientWithPolicy(s.oauth.httpClient, spec.URL, spec.PublicOnly)
 	defer httpClient.CloseIdleConnections()
 	discovery, err := discoverOAuth(ctx, httpClient, spec)
 	if err != nil {
@@ -394,6 +397,7 @@ func (s *Service) startOAuth(ctx context.Context, spec ServerSpec, req OAuthStar
 		verifier:     verifier,
 		issuer:       discovery.asm.Issuer,
 		issSupported: discovery.asm.AuthorizationResponseIssParameterSupported,
+		publicOnly:   spec.PublicOnly,
 		config:       config,
 		record:       record,
 		expires:      time.Now().Add(oauthFlowTTL),
@@ -445,7 +449,7 @@ func (s *Service) completeOAuth(ctx context.Context, flow *oauthFlow, callback O
 	}
 	exchangeCtx, cancel := context.WithTimeout(ctx, oauthExchangeTimeout)
 	defer cancel()
-	httpClient := oauthHTTPClient(s.oauth.httpClient, flow.record.ServerURL)
+	httpClient := oauthHTTPClientWithPolicy(s.oauth.httpClient, flow.record.ServerURL, flow.publicOnly)
 	defer httpClient.CloseIdleConnections()
 	exchangeCtx = context.WithValue(exchangeCtx, oauth2.HTTPClient, httpClient)
 	token, err := flow.config.Exchange(exchangeCtx, callback.Code,

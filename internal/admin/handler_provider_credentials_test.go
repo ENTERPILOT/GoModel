@@ -1207,3 +1207,60 @@ func TestUpsertProviderCredential_RefusesTheRemovedKeyProxyField(t *testing.T) {
 		})
 	}
 }
+
+func TestUpsertProviderCredential_RejectsIMDSAndNonPublicForRestrictedAdmin(t *testing.T) {
+	fake := newProviderCredentialsAdminFake()
+	h := newProviderCredentialsHandler(fake)
+
+	// Link-local / IMDS is always rejected with 400.
+	c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials",
+		`{"name":"imds","type":"openai","api_keys":["sk-1"],"base_url":"http://169.254.169.254/v1"}`)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Equal(t, providers.CredentialFieldBaseURL, errorParam(t, rec))
+
+	c, rec = echotest.Request(t, http.MethodPut, "/admin/provider-credentials",
+		`{"name":"imds-proxy","type":"openai","api_keys":["sk-1"],"proxy_url":"http://user:pw-hidden@169.254.169.254:3128"}`)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Equal(t, providers.CredentialFieldProxyURL, errorParam(t, rec))
+	assert.NotContains(t, rec.Body.String(), "pw-hidden")
+
+	// Non-master admin (RestrictSecretReferences) cannot save loopback, RFC1918, or CGNAT base_url or proxy_url.
+	for _, target := range []string{
+		"http://127.0.0.1:11434/v1",
+		"http://localhost:11434/v1",
+		"http://[::1]:11434/v1",
+		"http://10.0.0.5:8000/v1",
+		"http://172.16.0.5:8000/v1",
+		"http://192.168.1.5:8000/v1",
+		"http://100.100.100.200/v1",
+	} {
+		c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials",
+			`{"name":"priv","type":"openai","api_keys":["sk-1"],"base_url":"`+target+`"}`)
+		c.SetRequest(c.Request().WithContext(config.RestrictSecretReferences(c.Request().Context())))
+		require.NoError(t, h.UpsertProviderCredential(c))
+		require.Equal(t, http.StatusBadRequest, rec.Code, "base_url %s: %s", target, rec.Body.String())
+		assert.Equal(t, providers.CredentialFieldBaseURL, errorParam(t, rec))
+	}
+
+	for _, proxy := range []string{
+		"http://127.0.0.1:3128",
+		"socks5://10.0.0.2:1080",
+		"http://192.168.1.2:3128",
+		"http://100.100.100.200:3128",
+	} {
+		c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials",
+			`{"name":"priv-proxy","type":"openai","api_keys":["sk-1"],"proxy_url":"`+proxy+`"}`)
+		c.SetRequest(c.Request().WithContext(config.RestrictSecretReferences(c.Request().Context())))
+		require.NoError(t, h.UpsertProviderCredential(c))
+		require.Equal(t, http.StatusBadRequest, rec.Code, "proxy_url %s: %s", proxy, rec.Body.String())
+		assert.Equal(t, providers.CredentialFieldProxyURL, errorParam(t, rec))
+	}
+
+	// Master key (unrestricted context) can save internal / loopback base_url and proxy_url.
+	c, rec = echotest.Request(t, http.MethodPut, "/admin/provider-credentials",
+		`{"name":"priv","type":"openai","api_keys":["sk-1"],"base_url":"http://127.0.0.1:11434/v1","proxy_url":"http://10.0.0.2:3128"}`)
+	require.NoError(t, h.UpsertProviderCredential(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
