@@ -262,7 +262,12 @@ there; Imagen remains available on [Vertex AI](/providers/vertex).
   none (price it `per_image`).
 - Edits work with Gemini image models only: uploads become inline image
   parts ahead of the prompt. `mask` is not supported — describe the region to
-  change in the prompt. Imagen models only generate.
+  change in the prompt. Imagen models only generate. For native Gemini edits,
+  send `imageConfig` as a JSON object in a multipart text field, e.g.
+  `{"aspectRatio":"16:9","imageSize":"2K"}` (model support varies). This
+  object takes precedence over the `size` mapping; if absent, `size` still
+  maps to the aspect ratio. Supply `imageConfig` at most once; duplicates,
+  malformed JSON, or non-object values return HTTP 400.
 
 In OpenAI-compatible mode, generation forwards to Gemini's
 `/openai/images/generations` endpoint and edits are rejected (that surface has

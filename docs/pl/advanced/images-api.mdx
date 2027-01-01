@@ -255,7 +255,13 @@ Imagen pozostaje dostępny w [Vertex AI](/pl/providers/vertex).
   nie raportuje nic (wyceniaj go przez `per_image`).
 - Edycja działa tylko z modelami obrazowymi Gemini: uploady stają się osadzonymi częściami
   obrazu przed promptem. `mask` nie jest obsługiwane – opisz w prompcie obszar do
-  zmiany. Modele Imagen tylko generują.
+  zmiany. Modele Imagen tylko generują. W natywnych edycjach Gemini przekaż
+  `imageConfig` jako obiekt JSON w tekstowym polu multipart, np.
+  `{"aspectRatio":"16:9","imageSize":"2K"}` (zależnie od modelu). Ten obiekt
+  ma pierwszeństwo przed mapowaniem `size`; gdy go nie ma, `size` nadal
+  mapuje się na proporcje obrazu. Pole `imageConfig` można podać najwyżej raz;
+  duplikaty, niepoprawny JSON lub wartości inne niż obiekty powodują odpowiedź
+  HTTP 400.
 
 W trybie kompatybilnym z OpenAI generowanie jest przekazywane do endpointu Gemini
 `/openai/images/generations`, a edycje są odrzucane (ten interfejs nie ma
