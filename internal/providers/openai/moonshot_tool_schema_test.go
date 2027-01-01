@@ -188,12 +188,12 @@ func TestSanitizeMoonshotSchema(t *testing.T) {
 			in := decodeSchemaJSON(t, tc.in)
 			before := encodeSchemaJSON(t, in)
 
-			got, changed := sanitizeMoonshotSchema(in, extractRootDefs(in), 0)
+			got, changed := sanitizeMoonshotSchema(in, 0)
 			require.True(t, changed)
 			assert.JSONEq(t, tc.want, encodeSchemaJSON(t, got))
 			assert.JSONEq(t, before, encodeSchemaJSON(t, in), "input schema must not be mutated")
 
-			again, changedAgain := sanitizeMoonshotSchema(got, extractRootDefs(got), 0)
+			again, changedAgain := sanitizeMoonshotSchema(got, 0)
 			assert.False(t, changedAgain, "sanitized schema must be idempotent")
 			assert.Equal(t, reflect.ValueOf(got).Pointer(), reflect.ValueOf(again).Pointer())
 		})
@@ -225,7 +225,7 @@ func TestSanitizeMoonshotSchema_PreservesValidConstructs(t *testing.T) {
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {
 			in := decodeSchemaJSON(t, raw)
-			got, changed := sanitizeMoonshotSchema(in, extractRootDefs(in), 0)
+			got, changed := sanitizeMoonshotSchema(in, 0)
 			assert.False(t, changed)
 			assert.JSONEq(t, raw, encodeSchemaJSON(t, got))
 		})
