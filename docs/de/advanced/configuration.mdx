@@ -631,6 +631,8 @@ Verbindung geschlossen wird, statt Requests zu blockieren.
 Um einem Modell oder Redirect einen anderen `HTTP_TIMEOUT` oder
 `HTTP_RESPONSE_HEADER_TIMEOUT` zu geben, siehe
 [Upstream-Timeouts setzen](/de/features/virtual-models#upstream-timeouts-setzen).
+Um das Retry-Verhalten für bestimmte Upstream-Status zu überschreiben, siehe
+[Retry-Regeln pro Status setzen](/de/features/virtual-models#retry-regeln-pro-status-setzen).
 
 Ein Stream, der länger als `HTTP_STREAM_IDLE_TIMEOUT` still bleibt, wird mit
 einem `504`-Provider-Fehler geschlossen, statt bis `HTTP_TIMEOUT` zu hängen.

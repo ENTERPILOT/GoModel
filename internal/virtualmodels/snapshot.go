@@ -107,9 +107,9 @@ type snapshot struct {
 
 	// overrides reports whether any row forces a reasoning effort or request
 	// parameters, and recordRoute whether any redirect sets a per-request
-	// value (overrides or upstream timeouts) that follows the route. Without
-	// the first, override resolution has nothing to find; without the second,
-	// routing need not record the route it takes.
+	// value (overrides, upstream timeouts, or retry rules) that follows the
+	// route. Without the first, override resolution has nothing to find;
+	// without the second, routing need not record the route it takes.
 	overrides   bool
 	recordRoute bool
 }
@@ -170,7 +170,7 @@ func buildSnapshot(rows []VirtualModel, defaultEnable bool, allowedRowStrategy f
 				next.overrides = true
 				next.recordRoute = true
 			}
-			if normalized.setsTimeouts() {
+			if normalized.setsTimeouts() || normalized.setsRetryRules() {
 				next.recordRoute = true
 			}
 			continue

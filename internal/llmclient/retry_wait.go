@@ -24,10 +24,14 @@ var rateLimitWindows = []rateLimitWindow{
 // and how long to wait before it. hint is the wait the failed response asked
 // for (see retryWaitHint), or 0.
 func (c *Client) nextRetry(ctx context.Context, scope requestScope, attempt, maxAttempts int, hint time.Duration) (time.Duration, bool) {
+	return c.nextRetryWithBase(ctx, scope, attempt, maxAttempts, hint, 0)
+}
+
+func (c *Client) nextRetryWithBase(ctx context.Context, scope requestScope, attempt, maxAttempts int, hint, baseDelay time.Duration) (time.Duration, bool) {
 	if scope.halfOpenProbe || attempt >= maxAttempts-1 {
 		return 0, false
 	}
-	return c.retryDelay(ctx, attempt+1, hint)
+	return c.retryDelayWithBase(ctx, attempt+1, hint, baseDelay)
 }
 
 // retryDelay returns the wait before retry attempt (1-based) and whether to
@@ -37,7 +41,14 @@ func (c *Client) nextRetry(ctx context.Context, scope requestScope, attempt, max
 // the retries: the caller gets the upstream answer, Retry-After included, now
 // rather than the same answer or a deadline error later.
 func (c *Client) retryDelay(ctx context.Context, attempt int, hint time.Duration) (time.Duration, bool) {
-	wait := c.calculateBackoff(attempt)
+	return c.retryDelayWithBase(ctx, attempt, hint, 0)
+}
+
+func (c *Client) retryDelayWithBase(ctx context.Context, attempt int, hint, baseDelay time.Duration) (time.Duration, bool) {
+	wait := baseDelay
+	if wait <= 0 {
+		wait = c.calculateBackoff(attempt)
+	}
 	if hint > 0 {
 		maxBackoff := c.config.Retry.MaxBackoff
 		if hint > maxBackoff {

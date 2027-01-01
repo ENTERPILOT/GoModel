@@ -573,6 +573,9 @@ Te ustawienia sterują timeoutami upstreamowych requestów API do providerów LL
 | `HTTP_RESPONSE_HEADER_TIMEOUT` | Czas oczekiwania na nagłówki odpowiedzi w sekundach | `600` (10 min) |
 | `HTTP_STREAM_IDLE_TIMEOUT`     | Najdłuższa cisza w sekundach, jaką stream może utrzymać po nadejściu pierwszych bajtów; `0` wyłącza | `300` (5 min) |
 
+Aby zmienić ponawianie dla wybranych statusów upstreamu, zobacz
+[Ustawianie reguł ponawiania dla statusów](/pl/features/virtual-models#ustawianie-reguł-ponawiania-dla-statusów).
+
 Stream, który milczy dłużej niż `HTTP_STREAM_IDLE_TIMEOUT`, jest zamykany
 z błędem providera `504`, zamiast wisieć do `HTTP_TIMEOUT`. Czas oczekiwania
 na pierwszy token się nie liczy, więc nie dotyczy to wolnych modeli reasoningowych.

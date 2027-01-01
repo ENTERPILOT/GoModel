@@ -83,6 +83,7 @@ export function defaultVirtualModelForm() {
     // Per-attempt upstream timeouts in whole seconds; empty inherits.
     timeout: "",
     response_header_timeout: "",
+    retry_rules: [],
     reasoning_effort: "",
     // JSON-object text; see parseParamsJSON/formatParamsJSON.
     params: "",
@@ -390,6 +391,104 @@ export function timeoutPayloadFields(source) {
   return fields;
 }
 
+// retryRulesPayloadFields preserves rules the API already stored on toggle
+// and strip-redirect payloads, whose input is API-shaped rather than form rows.
+export function retryRulesPayloadFields(source) {
+  return Array.isArray(source && source.retry_rules) && source.retry_rules.length > 0
+    ? { retry_rules: source.retry_rules }
+    : {};
+}
+
+export const RETRY_RULE_STATUS_MIN = 400;
+export const RETRY_RULE_STATUS_MAX = 599;
+export const RETRY_RULE_MAX_RETRIES = 10;
+export const RETRY_RULE_DELAY_MAX_MS = 3600000;
+
+// defaultRetryRuleFormRow is one blank editor row. Values stay input-shaped
+// (strings or numbers) until parseRetryRuleRows validates and converts them.
+export function defaultRetryRuleFormRow() {
+  return { status: "", max_retries: "", delay_ms: "" };
+}
+
+// retryRuleFormRows converts API rules (delay in nanoseconds) into editor
+// rows (delay in milliseconds). Up to six decimal places preserves nanosecond
+// precision exactly; zero and unset delays stay blank and mean gateway backoff.
+export function retryRuleFormRows(source) {
+  if (!Array.isArray(source)) {
+    return [];
+  }
+  return source.map((rule) => {
+    const delay = Number(rule && rule.delay);
+    return {
+      status: rule && rule.status != null ? String(rule.status) : "",
+      max_retries: rule && rule.max_retries != null ? String(rule.max_retries) : "",
+      delay_ms: Number.isFinite(delay) && delay > 0 ? String(Number((delay / 1000000).toFixed(6))) : "",
+    };
+  });
+}
+
+function parseIntegerInput(value, minimum, maximum) {
+  if (value == null) return NaN;
+  const text = String(value).trim();
+  if (!text) return NaN;
+  const number = Number(text);
+  if (!Number.isInteger(number) || number < minimum || number > maximum) {
+    return NaN;
+  }
+  return number;
+}
+
+// parseRetryRuleRows validates editor rows and returns API-shaped rules. Null
+// means the form must not save; an empty valid list returns [], which replaces
+// the stored rules just like omitting the field does on this full-row upsert.
+export function parseRetryRuleRows(rows) {
+  if (!Array.isArray(rows)) {
+    return [];
+  }
+  const parsed = [];
+  const seen = new Set();
+  for (const row of rows) {
+    const status = parseIntegerInput(row && row.status, RETRY_RULE_STATUS_MIN, RETRY_RULE_STATUS_MAX);
+    const maxRetries = parseIntegerInput(row && row.max_retries, 0, RETRY_RULE_MAX_RETRIES);
+    const delayText = row && row.delay_ms != null ? String(row.delay_ms).trim() : "";
+    const delayMs = delayText ? Number(delayText) : 0;
+    if (
+      Number.isNaN(status) ||
+      Number.isNaN(maxRetries) ||
+      !Number.isFinite(delayMs) ||
+      delayMs < 0 ||
+      delayMs > RETRY_RULE_DELAY_MAX_MS ||
+      seen.has(status)
+    ) {
+      return null;
+    }
+    seen.add(status);
+    const rule = { status, max_retries: maxRetries };
+    const delayNs = Math.round(delayMs * 1000000);
+    if (delayNs > 0) {
+      rule.delay = delayNs;
+    }
+    parsed.push(rule);
+  }
+  return parsed;
+}
+
+// retryRulesFormPayloadFields converts the editor's rows for the admin API.
+// Empty rows omit the field; on this full-row upsert that still clears any
+// stored rules, while creating a rule-free model keeps the payload unchanged.
+export function retryRulesFormPayloadFields(form) {
+  const parsed = parseRetryRuleRows(form && form.retry_rules);
+  return parsed === null || parsed.length === 0 ? {} : { retry_rules: parsed };
+}
+
+// vmFormRetryRulesValid reports whether every visible retry-rule row is in
+// range and no status repeats. Hidden fields do not block provider-wide or
+// global policy saves, matching the timeout fields beside them.
+export function vmFormRetryRulesValid(form) {
+  if (!vmFormSupportsSlowdown(form)) return true;
+  return parseRetryRuleRows(form && form.retry_rules) !== null;
+}
+
 // vmFormHasExtraTargetRows: a second target row (filled or not) means the
 // editor is configuring a load balancer.
 function vmFormHasExtraTargetRows(form) {
@@ -689,7 +788,7 @@ export function buildVirtualModelSavePayload(
   // Timeouts are only valid on a model or redirect; the backend rejects them
   // on provider-wide and global policies, where the fields are hidden.
   if (vmFormSupportsSlowdown(form)) {
-    Object.assign(payload, timeoutPayloadFields(form));
+    Object.assign(payload, timeoutPayloadFields(form), retryRulesFormPayloadFields(form));
   }
   // A model left as its own only target saves as a policy, which has no
   // targets: the effort still shown on that row becomes the policy's, as it
@@ -771,7 +870,7 @@ export function buildAliasTogglePayload(alias, extStrategies = null) {
       payload.slowdown = slowdown;
     }
   }
-  Object.assign(payload, timeoutPayloadFields(alias));
+  Object.assign(payload, timeoutPayloadFields(alias), retryRulesPayloadFields(alias));
   if (alias.reasoning_effort) {
     payload.reasoning_effort = alias.reasoning_effort;
   }
@@ -853,12 +952,13 @@ export function buildModelTogglePayload(selector, existingPolicy, access) {
   }
   const existingTimeouts = timeoutPayloadFields(existingPolicy);
   const hasExistingTimeouts = Object.keys(existingTimeouts).length > 0;
-  Object.assign(preserved, existingTimeouts);
+  Object.assign(preserved, existingTimeouts, retryRulesPayloadFields(existingPolicy));
   if (existingReasoningEffort) {
     preserved.reasoning_effort = existingReasoningEffort;
   }
   assignParamsFromView(preserved, existingPolicy);
   const hasExistingParams = PARAMS_FIELDS.some((field) => field in preserved);
+  const hasExistingRetryRules = Object.keys(retryRulesPayloadFields(existingPolicy)).length > 0;
 
   let method = "PUT";
   let payload;
@@ -877,6 +977,7 @@ export function buildModelTogglePayload(selector, existingPolicy, access) {
     !hasExistingTimeouts &&
     !existingReasoningEffort &&
     !hasExistingParams &&
+    !hasExistingRetryRules &&
     safeAccess.default_enabled !== false
   ) {
     // Removing a path-less policy only enables the model when the default is

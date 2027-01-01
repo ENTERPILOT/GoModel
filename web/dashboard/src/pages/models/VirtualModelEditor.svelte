@@ -23,12 +23,18 @@
     vmFormSupportsSlowdown,
     parseParamsJSON,
     parseTimeoutSeconds,
+    vmFormRetryRulesValid,
+    RETRY_RULE_DELAY_MAX_MS,
+    RETRY_RULE_MAX_RETRIES,
+    RETRY_RULE_STATUS_MAX,
+    RETRY_RULE_STATUS_MIN,
     REASONING_EFFORT_LEVELS,
     TIMEOUT_MAX_SECONDS,
     TIMEOUT_MIN_SECONDS,
   } from "./vmForm.js";
   import VmTargetRow from "./VmTargetRow.svelte";
-  import { Plus, Save } from "lucide";
+  import TableActionButton from "$lib/components/atoms/TableActionButton.svelte";
+  import { Plus, Save, Trash2 } from "lucide";
   import * as m from "$lib/paraglide/messages.js";
 
   const vm = virtualModelEditor;
@@ -62,6 +68,7 @@
   const responseHeaderTimeoutInvalid = $derived(
     Number.isNaN(parseTimeoutSeconds(vm.vmForm.response_header_timeout)),
   );
+  const retryRulesInvalid = $derived(!vmFormRetryRulesValid(vm.vmForm));
 
   // The strategy dropdown is server-driven (VIRTUAL_MODEL_STRATEGIES); make
   // sure the runtime config is loaded by the time the editor shows it. The
@@ -345,6 +352,78 @@
     {/if}
     <span class="form-hint">{m.models_timeouts_help()}</span>
 
+    <div class="form-field">
+      <span class="form-field-label">{m.models_retry_rules()}</span>
+      {#if vm.vmForm.retry_rules.length > 0}
+        <div class="vm-retry-grid vm-retry-head" aria-hidden="true">
+          <span class="form-field-label">{m.models_retry_status()}</span>
+          <span class="form-field-label">{m.models_retry_max_retries()}</span>
+          <span class="form-field-label">{m.models_retry_delay_ms()}</span>
+          <span></span>
+        </div>
+        {#each vm.vmForm.retry_rules as rule, index (index)}
+          <div class="vm-retry-grid vm-retry-rule-row">
+            <input
+              type="number"
+              min={RETRY_RULE_STATUS_MIN}
+              max={RETRY_RULE_STATUS_MAX}
+              step="1"
+              class="mono"
+              placeholder="429"
+              bind:value={rule.status}
+              disabled={vm.vmFormManaged}
+              aria-label={m.models_retry_status()}
+            />
+            <input
+              type="number"
+              min="0"
+              max={RETRY_RULE_MAX_RETRIES}
+              step="1"
+              class="mono"
+              placeholder="2"
+              bind:value={rule.max_retries}
+              disabled={vm.vmFormManaged}
+              aria-label={m.models_retry_max_retries()}
+            />
+            <input
+              type="number"
+              min="0"
+              max={RETRY_RULE_DELAY_MAX_MS}
+              step="0.000001"
+              class="mono"
+              placeholder="250"
+              bind:value={rule.delay_ms}
+              disabled={vm.vmFormManaged}
+              aria-label={m.models_retry_delay_ms()}
+            />
+            <TableActionButton
+              label={m.models_retry_rule_remove()}
+              class="table-action-btn-danger table-icon-btn"
+              onclick={() => vm.removeVmRetryRule(index)}
+              disabled={vm.vmFormManaged}
+            >
+              <Icon icon={Trash2} class="table-icon-svg" />
+            </TableActionButton>
+          </div>
+        {/each}
+      {/if}
+      <div>
+        <button
+          type="button"
+          class="btn btn-with-icon"
+          disabled={vm.vmFormManaged}
+          onclick={() => vm.addVmRetryRule()}
+        >
+          <Icon icon={Plus} class="form-action-icon" />
+          <span>{m.models_retry_rule_add()}</span>
+        </button>
+      </div>
+      {#if retryRulesInvalid}
+        <span class="form-error" role="alert">{m.models_retry_rules_invalid()}</span>
+      {/if}
+      <span class="form-hint">{m.models_retry_rules_help()}</span>
+    </div>
+
     <FormField id="virtual-model-reasoning-effort" label={m.models_reasoning_effort_field()}>
       <select
         id="virtual-model-reasoning-effort"
@@ -470,6 +549,22 @@
 
   .vm-strategy-fields > :global(p) {
     margin: 0;
+  }
+
+  .vm-retry-grid {
+    display: grid;
+    grid-template-columns: minmax(72px, 0.9fr) minmax(64px, 0.7fr) minmax(88px, 1fr) 32px;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 8px;
+  }
+
+  .vm-retry-head {
+    margin-bottom: 4px;
+  }
+
+  .vm-retry-rule-row input {
+    width: 100%;
   }
 
   .vm-routing-replaces {

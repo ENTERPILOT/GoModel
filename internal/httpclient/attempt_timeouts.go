@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/enterpilot/gomodel/internal/core"
 )
 
 // AttemptTimeouts overrides the client timeouts for each upstream HTTP
@@ -111,4 +113,54 @@ func (v *headerTimeoutVariants) closeIdleConnections() {
 	for _, rt := range v.transports {
 		rt.CloseIdleConnections()
 	}
+}
+
+// AttemptRetryRule overrides retry behavior for one upstream HTTP status on
+// attempts made with a context. Operators set these per virtual model; they
+// never come from callers. A zero MaxRetries disables retries for the status.
+type AttemptRetryRule struct {
+	Status     int
+	MaxRetries int
+	Delay      time.Duration
+}
+
+// AttemptRetryRulesFromUpstream maps resolved model rules onto the client
+// context contract. Keeping the conversion here leaves field mapping in one
+// place for workflow, audio/image, and direct client callers.
+func AttemptRetryRulesFromUpstream(resolved core.UpstreamRetryRules) []AttemptRetryRule {
+	rules := make([]AttemptRetryRule, len(resolved))
+	for i, rule := range resolved {
+		rules[i] = AttemptRetryRule{
+			Status:     rule.Status,
+			MaxRetries: rule.MaxRetries,
+			Delay:      rule.Delay,
+		}
+	}
+	return rules
+}
+
+type attemptRetryRulesKey struct{}
+
+type attemptRetryRulesOverride struct {
+	rules []AttemptRetryRule
+}
+
+// WithAttemptRetryRules attaches per-status retry overrides to ctx. An empty
+// list removes any inherited overrides so the gateway-wide policy applies.
+func WithAttemptRetryRules(ctx context.Context, rules []AttemptRetryRule) context.Context {
+	return context.WithValue(ctx, attemptRetryRulesKey{}, attemptRetryRulesOverride{rules: rules})
+}
+
+// AttemptRetryRulesFromContext returns the overrides attached to ctx.
+func AttemptRetryRulesFromContext(ctx context.Context) []AttemptRetryRule {
+	override, _ := ctx.Value(attemptRetryRulesKey{}).(attemptRetryRulesOverride)
+	return override.rules
+}
+
+// HasAttemptRetryRules reports whether ctx carries an explicit override, even
+// an empty one. The presence matters: empty means the gateway-wide policy,
+// not the model's inherited rules.
+func HasAttemptRetryRules(ctx context.Context) bool {
+	_, ok := ctx.Value(attemptRetryRulesKey{}).(attemptRetryRulesOverride)
+	return ok
 }

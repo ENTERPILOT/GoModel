@@ -64,8 +64,11 @@ ausgefallener Upstream jeden Request für die volle Timeout-Dauer blockiert.
 **Retries** werden bei Transportfehlern (Verbindung abgelehnt, Resets,
 DNS-Fehler) und standardmäßig bei den Responses `429`, `502`, `503`, `504`,
 `522` und `524` ausgelöst. Andere Status – einschließlich `500` – werden ohne
-Retry an den Aufrufer zurückgegeben. Die folgenden Pfade führen weniger Retries
-durch, als die Tabelle vermuten lässt:
+Retry an den Aufrufer zurückgegeben. Ein virtuelles Modell oder eine
+Modellrichtlinie kann
+[das Retry-Verhalten pro Status überschreiben](/de/features/virtual-models#retry-regeln-pro-status-setzen)
+und dabei auch Retries für einen Status deaktivieren, der sonst wiederholt würde.
+Die folgenden Pfade führen weniger Retries durch, als die Tabelle vermuten lässt:
 
 - **Lokale Timeouts des HTTP-Clients** kehren sofort ohne Retry zurück. Ein
   abgelaufener Kontext des gesamten Requests verhindert ebenfalls weitere
