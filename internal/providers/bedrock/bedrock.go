@@ -333,6 +333,15 @@ func (p *Provider) StreamResponses(ctx context.Context, req *core.ResponsesReque
 	return providers.StreamResponsesViaChat(ctx, p, req, p.responseProviderName())
 }
 
+// streamExceptionStatus gives the HTTP status AWS documents for the
+// exceptions a ConverseStream event stream can deliver mid-stream.
+var streamExceptionStatus = map[string]int{
+	"ThrottlingException":         http.StatusTooManyRequests,
+	"ServiceUnavailableException": http.StatusServiceUnavailable,
+	"InternalServerException":     http.StatusInternalServerError,
+	"ValidationException":         http.StatusBadRequest,
+}
+
 // mapAWSError converts an AWS SDK error into a gateway error preserving HTTP
 // status when possible.
 func mapAWSError(err error) error {
@@ -347,7 +356,8 @@ func mapAWSError(err error) error {
 		HTTPStatusCode() int
 	}
 	status := http.StatusBadGateway
-	if hs, ok := errors.AsType[httpStatus](err); ok {
+	hs, hasStatus := errors.AsType[httpStatus](err)
+	if hasStatus {
 		if code := hs.HTTPStatusCode(); code > 0 {
 			status = code
 		}
@@ -362,6 +372,13 @@ func mapAWSError(err error) error {
 	if ae, ok := errors.AsType[apiErr](err); ok {
 		if msg := strings.TrimSpace(ae.ErrorMessage()); msg != "" {
 			message = fmt.Sprintf("%s: %s", ae.ErrorCode(), msg)
+		}
+		// Exceptions delivered inside a ConverseStream event stream carry no
+		// HTTP response, so the code is the only hint about the status.
+		if !hasStatus {
+			if code, known := streamExceptionStatus[ae.ErrorCode()]; known {
+				status = code
+			}
 		}
 	}
 
