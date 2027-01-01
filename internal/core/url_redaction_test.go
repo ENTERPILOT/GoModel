@@ -34,3 +34,34 @@ func TestRedactSensitiveURLQuery(t *testing.T) {
 		})
 	}
 }
+
+func TestRedactWebSocketProtocol(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "empty", raw: "", want: ""},
+		{name: "plain realtime subprotocol", raw: "realtime", want: "realtime"},
+		{
+			name: "realtime with insecure api key subprotocol",
+			raw:  "realtime, openai-insecure-api-key.sk_gom_secret123",
+			want: "realtime, openai-insecure-api-key.[REDACTED]",
+		},
+		{
+			name: "case insensitive prefix",
+			raw:  "OpenAI-Insecure-API-Key.SecretToken, realtime",
+			want: "openai-insecure-api-key.[REDACTED], realtime",
+		},
+		{
+			name: "multiple ordinary subprotocols untouched",
+			raw:  "realtime, openai-beta.realtime-v1",
+			want: "realtime, openai-beta.realtime-v1",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, RedactWebSocketProtocol(tt.raw))
+		})
+	}
+}

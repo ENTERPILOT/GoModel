@@ -82,13 +82,14 @@ func RequestSnapshotCapture(userPathHeader ...string) echo.MiddlewareFunc {
 			}
 
 			// Query/route/trace maps are freshly built here, so the snapshot can
-			// own them directly; only req.Header is live and gets cloned.
+			// own them directly; only req.Header is live and gets cloned (with any
+			// browser realtime subprotocol credential removed beforehand).
 			snapshot := core.NewRequestSnapshotWithOwnedMaps(
 				req.Method,
 				req.URL.Path,
 				snapshotRouteParams(req.URL.Path, routeParamsMap(c.PathValues())),
 				query,
-				req.Header,
+				headerWithoutRealtimeSubprotocolKey(req),
 				req.Header.Get("Content-Type"),
 				nil,
 				false,

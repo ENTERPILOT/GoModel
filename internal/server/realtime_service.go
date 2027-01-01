@@ -44,6 +44,7 @@ type realtimeService struct {
 	calls           *realtime.CallRegistry
 	httpClient      *http.Client
 	enabled         bool
+	allowedOrigins  []string
 }
 
 // realtimeRoute carries the resolved routing identity for one session, used to
@@ -147,6 +148,11 @@ func (s *realtimeService) PassthroughRealtime(c *echo.Context, providerType, int
 func (s *realtimeService) handle(c *echo.Context, model, providerHint, intent string) error {
 	if !s.enabled {
 		return handleError(c, core.NewInvalidRequestErrorWithStatus(http.StatusNotImplemented, "realtime sessions are disabled", nil))
+	}
+	if !explicitCredentialAuthenticated(c.Request().Context()) {
+		if err := realtime.ValidateOrigin(c.Request(), s.allowedOrigins); err != nil {
+			return handleError(c, core.NewPermissionError(err.Error()))
+		}
 	}
 	router, ok := s.provider.(core.RealtimeRouter)
 	if !ok {
@@ -348,10 +354,12 @@ func (s *realtimeService) proxy(c *echo.Context, ctx context.Context, target *co
 	}
 
 	t := realtime.Target{
-		URL:          target.URL,
-		Headers:      realtimeUpstreamHeaders(ctx, c.Request().Header, target.Headers),
-		Subprotocols: target.Subprotocols,
-		HTTPClient:   target.HTTPClient,
+		URL:              target.URL,
+		Headers:          realtimeUpstreamHeaders(ctx, c.Request().Header, target.Headers),
+		Subprotocols:     target.Subprotocols,
+		HTTPClient:       target.HTTPClient,
+		AllowedOrigins:   s.allowedOrigins,
+		AllowCrossOrigin: explicitCredentialAuthenticated(ctx),
 	}
 
 	slog.Info("realtime session opened", "request_id", route.requestID, "model", route.model, "provider", route.providerType)

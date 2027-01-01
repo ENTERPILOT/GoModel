@@ -166,14 +166,16 @@ func TestRedactHeaders(t *testing.T) {
 		{
 			name: "redact provider credential headers",
 			input: map[string]string{
-				"api-key":        "azure-secret",
-				"X-Goog-Api-Key": "gemini-secret",
-				"Content-Type":   "application/json",
+				"api-key":                "azure-secret",
+				"X-Goog-Api-Key":         "gemini-secret",
+				"Sec-WebSocket-Protocol": "realtime, openai-insecure-api-key.sk-secret",
+				"Content-Type":           "application/json",
 			},
 			expected: map[string]string{
-				"api-key":        "[REDACTED]",
-				"X-Goog-Api-Key": "[REDACTED]",
-				"Content-Type":   "application/json",
+				"api-key":                "[REDACTED]",
+				"X-Goog-Api-Key":         "[REDACTED]",
+				"Sec-WebSocket-Protocol": "realtime, openai-insecure-api-key.[REDACTED]",
+				"Content-Type":           "application/json",
 			},
 		},
 	}
