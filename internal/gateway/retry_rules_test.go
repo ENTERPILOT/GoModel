@@ -52,3 +52,57 @@ func TestExecutePassthroughWithFailoverUsesSuppliedWorkflowRetryRules(t *testing
 		})
 	}
 }
+
+type utilityCaptureProvider struct {
+	namedRouteProvider
+}
+
+func (utilityCaptureProvider) CountResponseInputTokens(context.Context, string, *core.ResponsesRequest) (*core.ResponseInputTokensResponse, error) {
+	return nil, nil
+}
+
+func (utilityCaptureProvider) CompactResponse(context.Context, string, *core.ResponsesRequest) (*core.ResponseCompactResponse, error) {
+	return nil, nil
+}
+
+// attemptStatusResolver answers with one rule whose retry count depends on
+// the concrete attempt target, so a test can tell primary and failover apart.
+type attemptStatusResolver struct {
+	ModelResolver
+}
+
+func (r attemptStatusResolver) ResolveAttemptRetryRules(_ context.Context, _ *core.RequestModelResolution, attempt core.ModelSelector) core.UpstreamRetryRules {
+	maxRetries := 2
+	if attempt.Model == "gpt-5" {
+		maxRetries = 7
+	}
+	return core.UpstreamRetryRules{{Status: http.StatusServiceUnavailable, MaxRetries: maxRetries}}
+}
+
+func TestExecuteResponsesUtilityUsesAttemptRetryRules(t *testing.T) {
+	o, workflow := failoverTestFixture()
+	o.modelResolver = attemptStatusResolver{}
+	o.provider = utilityCaptureProvider{}
+	workflow.ProviderType = "anthropic"
+	workflow.Resolution.ResolvedSelector = core.ModelSelector{Provider: "anthropic", Model: "claude"}
+	workflow.Resolution.ProviderName = "anthropic"
+
+	var got [][]httpclient.AttemptRetryRule
+	invoke := func(_ core.NativeResponseUtilityRoutableProvider, ctx context.Context, _ string, _ *core.ResponsesRequest) (*core.ResponseInputTokensResponse, error) {
+		got = append(got, httpclient.AttemptRetryRulesFromContext(ctx))
+		if len(got) == 1 {
+			return nil, core.NewProviderError("anthropic", http.StatusServiceUnavailable, "down", nil)
+		}
+		return &core.ResponseInputTokensResponse{}, nil
+	}
+
+	resp, meta, err := executeResponsesUtility(o, context.Background(), workflow, &core.ResponsesRequest{Provider: "anthropic", Model: "claude"}, "response input token counting", false, invoke, func(*core.ResponseInputTokensResponse) {})
+
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+	require.True(t, meta.UsedFailover)
+	assert.Equal(t, [][]httpclient.AttemptRetryRule{
+		{{Status: http.StatusServiceUnavailable, MaxRetries: 2}},
+		{{Status: http.StatusServiceUnavailable, MaxRetries: 7}},
+	}, got)
+}
