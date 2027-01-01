@@ -227,3 +227,62 @@ func TestNativeEmbeddings_SplitsInputsIntoBatchesOf100(t *testing.T) {
 	}
 	assert.Equal(t, core.EmbeddingUsage{PromptTokens: 150, TotalTokens: 150}, resp.Usage)
 }
+
+func TestNativeEmbeddings_IdempotencyKeyBatchBehavior(t *testing.T) {
+	newServer := func(t *testing.T) (*httptest.Server, *providertest.Capture) {
+		t.Helper()
+		return providertest.Server(t, func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Requests []any `json:"requests"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			type values struct {
+				Values []float64 `json:"values"`
+			}
+			embeddings := make([]values, len(body.Requests))
+			for i := range body.Requests {
+				embeddings[i] = values{Values: []float64{float64(i)}}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"embeddings":    embeddings,
+				"usageMetadata": map[string]int{"promptTokenCount": len(body.Requests)},
+			})
+		})
+	}
+
+	t.Run("preserves key on single batch", func(t *testing.T) {
+		server, capture := newServer(t)
+		p := newNativeTestProvider(t, server)
+		ctx := core.WithIdempotencyKey(context.Background(), "idem-single")
+		_, err := p.Embeddings(ctx, &core.EmbeddingRequest{
+			Model: "gemini-embedding-001",
+			Input: []any{"a", "b"},
+		})
+		require.NoError(t, err)
+		require.Len(t, capture.All(), 1)
+		assert.Equal(t, "idem-single", capture.All()[0].Header.Get(core.IdempotencyKeyHeader))
+	})
+
+	t.Run("clears key across split batches", func(t *testing.T) {
+		server, capture := newServer(t)
+		p := newNativeTestProvider(t, server)
+		inputs := make([]any, maxNativeEmbedBatchSize+1)
+		for i := range inputs {
+			inputs[i] = fmt.Sprintf("input-%d", i)
+		}
+		ctx := core.WithIdempotencyKey(context.Background(), "idem-multi")
+		_, err := p.Embeddings(ctx, &core.EmbeddingRequest{
+			Model: "gemini-embedding-001",
+			Input: inputs,
+		})
+		require.NoError(t, err)
+		require.Len(t, capture.All(), 2)
+		for i, sent := range capture.All() {
+			assert.Empty(t, sent.Header.Get(core.IdempotencyKeyHeader), "batch %d must not reuse caller Idempotency-Key", i)
+		}
+	})
+}
