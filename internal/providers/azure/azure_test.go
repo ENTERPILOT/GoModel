@@ -221,11 +221,15 @@ func TestGetBatchResults_UsesAzureResourceRootForDeploymentScopedBaseURL(t *test
 	server, capture := providertest.RouteServer(t, map[string]http.HandlerFunc{
 		"/openai/batches/batch_1": func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"id":"batch_1","status":"completed","output_file_id":"file_1","endpoint":"/v1/chat/completions"}`)
+			_, _ = io.WriteString(w, `{"id":"batch_1","status":"completed","output_file_id":"file_1","error_file_id":"file_errors","endpoint":"/v1/chat/completions"}`)
 		},
 		"/openai/files/file_1/content": func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/jsonl")
 			_, _ = io.WriteString(w, `{"custom_id":"ok-1","response":{"status_code":200,"url":"/v1/chat/completions","body":{"id":"resp-1","model":"gpt-4o-mini"}}}`)
+		},
+		"/openai/files/file_errors/content": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/jsonl")
+			_, _ = io.WriteString(w, `{"custom_id":"err-1","error":{"code":"batch_expired","message":"expired"}}`)
 		},
 	})
 	provider := newTestProvider(server.Client(), server.URL+"/openai/deployments/gpt-4o")
@@ -233,11 +237,14 @@ func TestGetBatchResults_UsesAzureResourceRootForDeploymentScopedBaseURL(t *test
 	resp, err := provider.GetBatchResults(context.Background(), "batch_1")
 	require.NoError(t, err)
 	assert.Equal(t, "batch_1", resp.BatchID)
+	require.Len(t, resp.Data, 2)
+	assert.Equal(t, "err-1", resp.Data[1].CustomID)
 
 	requests := capture.All()
-	require.Len(t, requests, 2)
+	require.Len(t, requests, 3)
 	assert.Equal(t, "/openai/batches/batch_1", requests[0].Path)
 	assert.Equal(t, "/openai/files/file_1/content", requests[1].Path)
+	assert.Equal(t, "/openai/files/file_errors/content", requests[2].Path)
 	for i, sent := range requests {
 		assert.Equal(t, defaultAPIVersion, sent.Query.Get("api-version"), "request %d", i)
 	}

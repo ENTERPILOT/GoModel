@@ -347,7 +347,7 @@ func resultValueFromItem(item core.BatchResultItem) batchResultValue {
 		// dedicated Anthropic result types, not as errors.
 		case "canceled", "cancelled":
 			return batchResultValue{Type: "canceled"}
-		case "expired":
+		case "expired", "batch_expired":
 			return batchResultValue{Type: "expired"}
 		}
 		if item.Error.Type != "" {
