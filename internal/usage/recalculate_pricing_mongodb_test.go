@@ -49,12 +49,16 @@ func TestMongoDBStoreRecalculatePricingTransactionFlow(t *testing.T) {
 		startPricingSession: func() (mongoPricingSession, error) {
 			return session, nil
 		},
-		recalculatePricingDocuments: func(ctx context.Context, filter bson.D, _ PricingResolver, _ Billing) (RecalculatePricingResult, error) {
+		recalculatePricingDocuments: func(ctx context.Context, filter bson.D, _ PricingResolver, _ Billing) (RecalculatePricingResult, string, error) {
 			recalculateCalls++
 			require.Equal(t, "transaction", ctx.Value(mongoPricingTestContextKey{}))
 			require.True(t, mongoFilterHasProviderSelector(filter, "primary-openai"), "filter = %#v, want provider/provider_name selector", filter)
-
-			return RecalculatePricingResult{Matched: 1, Recalculated: 1, WithPricing: 1}, nil
+			if recalculateCalls == 1 {
+				return RecalculatePricingResult{Matched: 1, Recalculated: 1, WithPricing: 1}, "usage-1", nil
+			}
+			// The next page starts after the last document of the one before.
+			require.Equal(t, bson.E{Key: "_id", Value: bson.D{{Key: "$gt", Value: "usage-1"}}}, filter[0])
+			return RecalculatePricingResult{}, "", nil
 		},
 	}
 
@@ -66,9 +70,9 @@ func TestMongoDBStoreRecalculatePricingTransactionFlow(t *testing.T) {
 	require.Equal(t, int64(1), result.Matched)
 	require.Equal(t, int64(1), result.Recalculated)
 	require.Equal(t, int64(1), result.WithPricing, "result = %+v, want finalized successful result", result)
-	require.Equal(t, 1, session.withTransactionCalls)
+	require.Equal(t, 2, session.withTransactionCalls, "one transaction per page")
 	require.Equal(t, 1, session.endSessionCalls)
-	require.Equal(t, 1, recalculateCalls)
+	require.Equal(t, 2, recalculateCalls)
 }
 
 func TestMongoDBStoreRecalculatePricingFallsBackWhenTransactionsUnavailable(t *testing.T) {
@@ -85,12 +89,12 @@ func TestMongoDBStoreRecalculatePricingFallsBackWhenTransactionsUnavailable(t *t
 		startPricingSession: func() (mongoPricingSession, error) {
 			return session, nil
 		},
-		recalculatePricingDocuments: func(ctx context.Context, _ bson.D, _ PricingResolver, _ Billing) (RecalculatePricingResult, error) {
+		recalculatePricingDocuments: func(ctx context.Context, _ bson.D, _ PricingResolver, _ Billing) (RecalculatePricingResult, string, error) {
 			recalculateCalls++
 			got := ctx.Value(mongoPricingTestContextKey{})
 			require.Nil(t, got)
 
-			return RecalculatePricingResult{Matched: 2, Recalculated: 2, WithPricing: 2}, nil
+			return RecalculatePricingResult{Matched: 2, Recalculated: 2, WithPricing: 2}, "", nil
 		},
 	}
 
@@ -113,22 +117,22 @@ func TestMongoDBStoreRecalculatePricingFallsBackWhenTransactionBodyReportsCapabi
 		startPricingSession: func() (mongoPricingSession, error) {
 			return session, nil
 		},
-		recalculatePricingDocuments: func(ctx context.Context, _ bson.D, _ PricingResolver, _ Billing) (RecalculatePricingResult, error) {
+		recalculatePricingDocuments: func(ctx context.Context, _ bson.D, _ PricingResolver, _ Billing) (RecalculatePricingResult, string, error) {
 			recalculateCalls++
 			switch recalculateCalls {
 			case 1:
 				got := ctx.Value(mongoPricingTestContextKey{})
 				require.Equal(t, "transaction", got)
 
-				return RecalculatePricingResult{}, errors.New("transaction numbers are only allowed on a replica set member or mongos")
+				return RecalculatePricingResult{}, "", errors.New("transaction numbers are only allowed on a replica set member or mongos")
 			case 2:
 				got := ctx.Value(mongoPricingTestContextKey{})
 				require.Nil(t, got)
 
-				return RecalculatePricingResult{Matched: 1, Recalculated: 1, WithPricing: 1}, nil
+				return RecalculatePricingResult{Matched: 1, Recalculated: 1, WithPricing: 1}, "", nil
 			default:
 				t.Fatalf("unexpected recalculate call %d", recalculateCalls)
-				return RecalculatePricingResult{}, nil
+				return RecalculatePricingResult{}, "", nil
 			}
 		},
 	}
@@ -153,7 +157,7 @@ func TestMongoDBStoreRecalculatePricingUsesProviderNameForPricing(t *testing.T) 
 		startPricingSession: func() (mongoPricingSession, error) {
 			return session, nil
 		},
-		recalculatePricingDocuments: func(_ context.Context, filter bson.D, resolver PricingResolver, _ Billing) (RecalculatePricingResult, error) {
+		recalculatePricingDocuments: func(_ context.Context, filter bson.D, resolver PricingResolver, _ Billing) (RecalculatePricingResult, string, error) {
 			capturedFilter = filter
 			update := recalculateEntryCosts(recalculationEntry{
 				ID:           "usage-1",
@@ -164,7 +168,7 @@ func TestMongoDBStoreRecalculatePricingUsesProviderNameForPricing(t *testing.T) 
 			}, resolver)
 			result := RecalculatePricingResult{}
 			updateRecalculatePricingResult(&result, update)
-			return result, nil
+			return result, "", nil
 		},
 	}
 
