@@ -107,6 +107,7 @@ test("mcpPresetForURL matches a saved server's URL, ignoring a trailing slash", 
   assert.equal(mcpPresetForURL("https://mcp.notion.com/mcp/")?.id, "notion");
   assert.equal(mcpPresetForURL("https://cmem.ai/api/mcp")?.id, "claude-mem");
   assert.equal(mcpPresetForURL("https://cmem.ai/api/mcp/")?.id, "claude-mem");
+  assert.equal(mcpPresetForURL("https://automatio.ai/api/v1/mcp")?.id, "automatio");
   assert.equal(mcpPresetForURL("https://example.com/mcp"), null);
   assert.equal(mcpPresetForURL("/"), null);
   assert.equal(mcpPresetForURL(undefined), null);

@@ -75,6 +75,13 @@ export const MCP_SERVER_PRESETS = Object.freeze([
     url: "https://cmem.ai/api/mcp",
     auth: [MCP_AUTH_OAUTH],
   },
+  {
+    id: "automatio",
+    name: "Automatio",
+    url: "https://automatio.ai/api/v1/mcp",
+    auth: [MCP_AUTH_OAUTH, MCP_AUTH_TOKEN],
+    tokenURL: "https://automatio.ai/integrations?tab=api-keys",
+  },
 ]);
 
 export function mcpPresetById(id) {
