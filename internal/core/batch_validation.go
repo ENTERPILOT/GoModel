@@ -107,7 +107,7 @@ func checkBatchJSONKeys(data []byte) error {
 	found := false
 	root.ForEach(func(key, _ gjson.Result) bool {
 		name := key.String()
-		folded := foldJSONKey(name)
+		folded := FoldJSONKey(name)
 		if prior, ok := seen[folded]; ok {
 			first, second, found = prior, name, true
 			return false
@@ -121,15 +121,36 @@ func checkBatchJSONKeys(data []byte) error {
 	return nil
 }
 
-// foldJSONKey maps name to a form that is equal for exactly the names
-// strings.EqualFold treats as equal, which is how decoders match member names.
-func foldJSONKey(name string) string {
-	return strings.Map(func(r rune) rune {
-		folded := r
-		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
-			folded = min(folded, next)
+// FoldJSONKey maps name to the lowercase canonical representative of its
+// strings.EqualFold equivalence class, so every spelling Go's JSON decoders
+// match to one struct field folds to the same lowercase string.
+func FoldJSONKey(name string) string {
+	hasFoldable := false
+	for i := 0; i < len(name); i++ {
+		b := name[i]
+		if b >= 0x80 || (b >= 'A' && b <= 'Z') {
+			hasFoldable = true
+			break
 		}
-		return folded
+	}
+	if !hasFoldable {
+		return name
+	}
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' {
+			return r
+		}
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		lowest := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			if next >= 'a' && next <= 'z' {
+				return next
+			}
+			lowest = min(lowest, next)
+		}
+		return lowest
 	}, name)
 }
 

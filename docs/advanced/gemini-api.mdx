@@ -195,7 +195,10 @@ rate limits, and budgets, runs prompt [guardrails](/advanced/guardrails) over
 [response cache](/features/cache), fails over to the next target on
 availability errors, and records the request log entry (request type
 **Decisions**) and usage under the model that answered. Usage is costed at the
-model's own rates.
+model's own rates. Requests that repeat a top-level or `input` block member (in
+any case), or spell `model`, `input`, `questions`, or an `input` block field
+(`type`, `text`, `data`, `uri`, `mime_type`) in another case, are rejected with
+`400` (`INVALID_ARGUMENT`) before guardrails or forwarding.
 
 `gemini-decision-1` reads every input block Google documents: text, images,
 audio, video, and PDF documents. A System One model receives the request

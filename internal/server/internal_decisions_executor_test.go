@@ -69,6 +69,18 @@ func TestInternalDecisions_RefusesModelsThatCannotDecide(t *testing.T) {
 	_, err = executor.Decide(pluginContext(), []byte(`{"input":"x","questions":[]}`))
 	require.ErrorContains(t, err, "model is required")
 
+	_, err = executor.Decide(pluginContext(), []byte(`{"model":"kev/kev-latest","model":"openai/gpt-6-luna","input":"x","questions":[]}`))
+	require.ErrorContains(t, err, `repeats the member "model"`)
+	assert.Empty(t, provider.calls)
+
+	_, err = executor.Decide(pluginContext(), []byte(`{"model":"openai/gpt-6-luna","input":"x","que\u017ftions":[]}`))
+	require.ErrorContains(t, err, `spells "questions" as "queſtions"`)
+	assert.Empty(t, provider.calls)
+
+	_, err = executor.Decide(pluginContext(), []byte(`{"model":"openai/gpt-6-luna","input":[{"role":"user","content":[{"type":"input_text","TEXT":"x"}]}],"questions":[]}`))
+	require.ErrorContains(t, err, `input: an item spells "text" as "TEXT"`)
+	assert.Empty(t, provider.calls)
+
 	none := newScriptedDecisionsProvider(map[string]string{"openrouter/typesafe/jev-1.13": "openrouter"})
 	_, err = NewInternalDecisionsExecutor(none, InternalChatCompletionExecutorConfig{}).Decide(pluginContext(), []byte(decisionBody("openrouter/typesafe/jev-1.13")))
 	var gatewayErr *core.GatewayError

@@ -195,7 +195,11 @@ modeli wywołującego, rate limity i budżety, uruchamia
 requesty z dokładnego [cache'u odpowiedzi](/pl/features/cache), robi failover
 na kolejny cel przy błędach dostępności i zapisuje wpis logu requestów (typ
 requestu **Decisions**) oraz użycie pod modelem, który odpowiedział. Użycie
-jest wyceniane według własnych stawek modelu.
+jest wyceniane według własnych stawek modelu. Requesty, które powtarzają pole
+najwyższego poziomu lub bloku `input` (niezależnie od wielkości liter) albo
+zapisują `model`, `input`, `questions` lub pole bloku `input` (`type`, `text`,
+`data`, `uri`, `mime_type`) inną wielkością liter, są odrzucane z kodem `400`
+(`INVALID_ARGUMENT`) przed uruchomieniem guardrails i przekazaniem dalej.
 
 `gemini-decision-1` czyta każdy blok wejściowy udokumentowany przez Google:
 tekst, obrazy, audio, wideo i dokumenty PDF. Model System One otrzymuje request

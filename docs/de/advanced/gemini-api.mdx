@@ -197,7 +197,11 @@ identische Requests aus dem exakten [Response-Cache](/de/features/cache), weicht
 bei Verfügbarkeitsfehlern per Failover auf das nächste Ziel aus und erfasst den
 Request-Log-Eintrag (Request-Typ **Decisions**) und die Nutzung unter dem Modell,
 das geantwortet hat. Die Nutzung wird zu den eigenen Tarifen des Modells
-berechnet.
+berechnet. Requests, die ein Top-Level- oder `input`-Block-Feld wiederholen
+(unabhängig von der Schreibweise) oder `model`, `input`, `questions` bzw. ein
+`input`-Block-Feld (`type`, `text`, `data`, `uri`, `mime_type`) in abweichender
+Groß-/Kleinschreibung angeben, werden vor Guardrails und Weiterleitung mit
+`400` (`INVALID_ARGUMENT`) abgelehnt.
 
 `gemini-decision-1` liest jeden Input-Block, den Google dokumentiert: Text,
 Bilder, Audio, Video und PDF-Dokumente. Ein System-One-Modell erhält den Request

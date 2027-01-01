@@ -61,8 +61,14 @@ func (e *InternalDecisionsExecutor) Decide(ctx context.Context, body []byte) (an
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, core.NewInvalidRequestError("invalid decision request: "+err.Error(), err)
 	}
+	if err := validateNativeDecisionBody(body, "model", "input", "questions"); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(req.Model) == "" {
 		return nil, core.NewInvalidRequestError("model is required", nil).WithParam("model")
+	}
+	if err := validateDecisionInputMembers(req.Input, "an item", "type", "role", "content", "text", "image_url", "url"); err != nil {
+		return nil, err
 	}
 	if ctx == nil {
 		ctx = context.Background()

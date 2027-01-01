@@ -59,8 +59,14 @@ func (s *translatedInferenceService) serveDecisions(c *echo.Context) error {
 	if err := json.Unmarshal(body, &req); err != nil {
 		return handleError(c, core.NewInvalidRequestError("invalid request body: "+err.Error(), err))
 	}
+	if err := validateNativeDecisionBody(body, "model", "input", "questions"); err != nil {
+		return handleError(c, err)
+	}
 	if strings.TrimSpace(req.Model) == "" {
 		return handleError(c, core.NewInvalidRequestError("model is required", nil).WithParam("model"))
+	}
+	if err := validateDecisionInputMembers(req.Input, "an item", "type", "role", "content", "text", "image_url", "url"); err != nil {
+		return handleError(c, err)
 	}
 
 	workflow, err := s.decisionWorkflow(c, req.Model)

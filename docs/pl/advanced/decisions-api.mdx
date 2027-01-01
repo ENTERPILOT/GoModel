@@ -187,6 +187,7 @@ virtual_models:
 | Nie skonfigurowano providera `openai`, `jev`, `openrouter`, `azure` ani `gemini` | `404` |
 | Model czatowy w OpenRouter lub Gemini | `400 invalid_request_error`: na Decisions odpowiadają tylko ich modele decyzyjne |
 | Brak `model` | `400` |
+| Powtórzone pole najwyższego poziomu lub elementu `input` (niezależnie od wielkości liter) albo `model`, `input`, `questions` lub pole elementu `input` (`type`, `role`, `content`, `text`, `image_url`, `url`) zapisane inną wielkością liter | `400 invalid_request_error` ze wskazaniem pola |
 | Model u providera bez Decisions API (także przez model wirtualny) | `400 invalid_request_error`; gateway loguje ostrzeżenie |
 | Obraz wysłany do modelu obsługującego tylko tekst (Kev), link do obrazu lub obraz inny niż PNG/JPEG wysłany do modelu `jev` albo inny request, którego System One nie potrafi wyrazić | `400 invalid_request_error` ze wskazaniem pola |
 | Błąd upstreamu | Status providera wraz z jego komunikatem |

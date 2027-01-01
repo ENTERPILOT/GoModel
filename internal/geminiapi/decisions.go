@@ -3,11 +3,14 @@ package geminiapi
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -417,7 +420,11 @@ func DecisionToSystemOne(body []byte) (*DecisionAsSystemOne, error) {
 	if err != nil {
 		return nil, err
 	}
-	state, assets, err := stateFromInput(root.Get("input"))
+	input := root.Get("input")
+	if name, repeated := RepeatedInputMember([]byte(input.Raw)); repeated {
+		return nil, core.NewInvalidRequestError(fmt.Sprintf("input: a block repeats the member %q; send each member once", name), nil).WithParam("input")
+	}
+	state, assets, err := stateFromInput(input)
 	if err != nil {
 		return nil, err
 	}
@@ -630,34 +637,153 @@ func stateFromInput(input gjson.Result) (state, assets []byte, err error) {
 	return state, assetsOut.bytes(), err
 }
 
-// RepeatedInputMember returns the first member name a block of a Gemini
-// Decisions input repeats, and whether one does. JSON readers disagree on
-// which of two members of one name counts, so a guardrail could judge one
-// text and the model read another; such an input is refused instead.
-func RepeatedInputMember(input []byte) (name string, repeated bool) {
-	check := func(block gjson.Result) bool {
-		if !block.IsObject() {
-			return true
-		}
-		seen := map[string]struct{}{}
-		block.ForEach(func(key, _ gjson.Result) bool {
-			member := key.String()
-			if _, dup := seen[member]; dup {
-				name, repeated = member, true
-				return false
-			}
-			seen[member] = struct{}{}
-			return true
-		})
-		return !repeated
-	}
-	switch value := gjson.ParseBytes(input); {
-	case value.IsArray():
-		value.ForEach(func(_, block gjson.Result) bool { return check(block) })
-	default:
-		check(value)
-	}
+// RepeatedObjectMember returns the first member name a JSON object repeats,
+// under Go decoder case-folding rules, and whether one does.
+func RepeatedObjectMember(object []byte) (name string, repeated bool) {
+	name, repeated, _, _, _, _ = ScanObjectMembers(object)
 	return name, repeated
+}
+
+// ScanObjectMembers walks the top-level members of object in one linear pass,
+// skipping nested values, and reports whether object is a valid JSON object,
+// the first top-level member repeated under core.FoldJSONKey, and the first
+// top-level member that spells one of canonicalMembers in another case.
+func ScanObjectMembers(object []byte, canonicalMembers ...string) (repeated string, hasRepeat bool, canonical, recased string, isObject bool, err error) {
+	trimmed := bytes.TrimSpace(object)
+	dec := jsontext.NewDecoder(bytes.NewReader(trimmed), jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
+	tok, err := dec.ReadToken()
+	if err != nil {
+		return "", false, "", "", false, err
+	}
+	if tok.Kind() != '{' {
+		if !jsontext.Value(trimmed).IsValid(jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true)) {
+			return "", false, "", "", false, errors.New("not valid JSON")
+		}
+		return "", false, "", "", false, nil
+	}
+	seen := map[string]string{}
+	for {
+		tok, err = dec.ReadToken()
+		if err != nil {
+			return "", false, "", "", false, err
+		}
+		if tok.Kind() == '}' {
+			break
+		}
+		member := tok.String()
+		folded := core.FoldJSONKey(member)
+		if !hasRepeat {
+			if first, dup := seen[folded]; dup {
+				repeated = canonicalDuplicateName(first, member, folded)
+				hasRepeat = true
+			} else {
+				seen[folded] = member
+			}
+		}
+		if canonical == "" && member != folded && slices.Contains(canonicalMembers, folded) {
+			canonical, recased = folded, member
+		}
+		if err := dec.SkipValue(); err != nil {
+			return "", false, "", "", false, err
+		}
+	}
+	if _, tailErr := dec.ReadToken(); !errors.Is(tailErr, io.EOF) {
+		return "", false, "", "", false, errors.New("trailing JSON data")
+	}
+	return repeated, hasRepeat, canonical, recased, true, nil
+}
+
+// RepeatedInputMember returns the first member name an object in a Decisions
+// input repeats, under Go decoder case-folding rules, and whether one does.
+// JSON readers disagree on which of two members of one name counts, so a
+// guardrail could judge one text and the model read another; such an input is
+// refused instead.
+func RepeatedInputMember(input []byte) (name string, repeated bool) {
+	name, repeated, _, _, _ = ScanInputMembers(input)
+	return name, repeated
+}
+
+// ScanInputMembers walks a JSON value in one linear pass and reports the first
+// object member name repeated under core.FoldJSONKey, or, when no object
+// repeats a member, the first member that spells one of canonicalMembers in
+// another case. An empty input is accepted with no findings.
+func ScanInputMembers(input []byte, canonicalMembers ...string) (repeated string, hasRepeat bool, canonical, recased string, err error) {
+	trimmed := bytes.TrimSpace(input)
+	if len(trimmed) == 0 {
+		return "", false, "", "", nil
+	}
+	type frame struct {
+		isObject     bool
+		expectingKey bool
+		seen         map[string]string
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(trimmed), jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
+	var stack []frame
+	finishValue := func() {
+		if n := len(stack); n > 0 && stack[n-1].isObject {
+			stack[n-1].expectingKey = true
+		}
+	}
+	for {
+		tok, readErr := dec.ReadToken()
+		if readErr != nil {
+			return "", false, "", "", readErr
+		}
+		if top := len(stack) - 1; top >= 0 && stack[top].isObject && stack[top].expectingKey {
+			if tok.Kind() == '}' {
+				stack = stack[:top]
+				if len(stack) == 0 {
+					break
+				}
+				finishValue()
+				continue
+			}
+			member := tok.String()
+			folded := core.FoldJSONKey(member)
+			if !hasRepeat {
+				if first, dup := stack[top].seen[folded]; dup {
+					repeated = canonicalDuplicateName(first, member, folded)
+					hasRepeat = true
+				} else {
+					stack[top].seen[folded] = member
+				}
+			}
+			if canonical == "" && member != folded && slices.Contains(canonicalMembers, folded) {
+				canonical, recased = folded, member
+			}
+			stack[top].expectingKey = false
+			continue
+		}
+		switch tok.Kind() {
+		case ']':
+			stack = stack[:len(stack)-1]
+			if len(stack) == 0 {
+				goto done
+			}
+			finishValue()
+		case '{':
+			stack = append(stack, frame{isObject: true, expectingKey: true, seen: map[string]string{}})
+		case '[':
+			stack = append(stack, frame{})
+		default:
+			if len(stack) == 0 {
+				goto done
+			}
+			finishValue()
+		}
+	}
+done:
+	if _, tailErr := dec.ReadToken(); !errors.Is(tailErr, io.EOF) {
+		return "", false, "", "", errors.New("trailing JSON data")
+	}
+	return repeated, hasRepeat, canonical, recased, nil
+}
+
+func canonicalDuplicateName(first, second, folded string) string {
+	if first == folded || second == folded || first != second {
+		return folded
+	}
+	return first
 }
 
 // SystemOneImageFormat returns the System One asset format for an image
@@ -713,15 +839,21 @@ func blockText(value gjson.Result) string {
 }
 
 func decisionObject(body []byte) (gjson.Result, error) {
-	trimmed := bytes.TrimSpace(body)
-	if !gjson.ValidBytes(trimmed) {
+	repeated, hasRepeat, _, _, isObject, err := ScanObjectMembers(body)
+	if err != nil {
 		return gjson.Result{}, core.NewInvalidRequestError("invalid request body: not valid JSON", nil)
 	}
-	root := gjson.ParseBytes(trimmed)
-	if !root.IsObject() {
+	if !isObject {
 		return gjson.Result{}, core.NewInvalidRequestError("invalid request body: a JSON object is required", nil)
 	}
-	return root, nil
+	if hasRepeat {
+		dupErr := core.NewInvalidRequestError(fmt.Sprintf("request body repeats the member %q; send each member once", repeated), nil)
+		if repeated != "" {
+			dupErr = dupErr.WithParam(repeated)
+		}
+		return gjson.Result{}, dupErr
+	}
+	return gjson.ParseBytes(bytes.TrimSpace(body)), nil
 }
 
 func decisionAnswerObject(answer []byte) (gjson.Result, error) {

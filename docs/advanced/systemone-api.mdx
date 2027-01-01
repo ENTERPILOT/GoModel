@@ -234,6 +234,7 @@ work:
 | --- | --- |
 | No `jev`, `openrouter`, `azure`, or `gemini` provider configured | `404` |
 | `model` missing | `400` |
+| A repeated top-level member (in any case, JSON or multipart `request` part), or `model`, `state`, `assets`, or `questions` spelled in another case | `400 invalid_request_error` naming the field |
 | Model on a provider without System One, or a chat, embedding, or other generation model (including through a virtual model) | `400 invalid_request_error` explaining why; the gateway logs a warning |
 | A System One model sent to `/v1/chat/completions`, `/v1/responses`, or `/v1/embeddings` | `400 invalid_request_error` pointing at `/v1/decisions`, `/v1/systemone`, and `/v1beta/decisions` |
 | Upstream error, such as a malformed question | The provider's status, with its message |

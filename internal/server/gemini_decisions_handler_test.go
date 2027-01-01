@@ -270,18 +270,108 @@ func TestGeminiDecisions_RefusesMediaTheModelCannotRead(t *testing.T) {
 // A block that names a member twice is ambiguous: a guardrail could judge one
 // value while the model reads the other. It is refused before either.
 func TestGeminiDecisions_RefusesBlocksThatRepeatAMember(t *testing.T) {
+	bodies := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "repeated text", input: `[{"type":"text","text":"blocked","text":"safe"}]`, want: `repeats the member \"text\"`},
+		{name: "re-cased repeated text", input: `[{"type":"text","text":"blocked","TEXT":"safe"}]`, want: `repeats the member \"text\"`},
+		{name: "re-cased single text", input: `[{"type":"text","TEXT":"blocked"}]`, want: `spells \"text\" as \"TEXT\"`},
+		{name: "re-cased mime_type", input: `[{"type":"image","data":"iVBORw0KGgo=","MIME_TYPE":"image/png"}]`, want: `spells \"mime_type\" as \"MIME_TYPE\"`},
+	}
 	for _, model := range []string{"gemini/gemini-decision-1", "kev/kev-latest"} {
+		for _, tt := range bodies {
+			t.Run(model+"/"+tt.name, func(t *testing.T) {
+				provider := newGeminiDecisionsProvider()
+				patcher := &forbiddenPromptBlockingPatcher{}
+				handler := newHandlerWithAuthorizer(provider, nil, nil, nil, nil, nil, nil, nil, patcher)
+
+				c, rec := echotest.Post(t, "/v1beta/decisions", `{"model":"`+model+`","input":`+tt.input+`,"questions":`+geminiDecisionQuestions+`}`)
+				require.NoError(t, handler.GeminiDecisions(c))
+
+				assert.Equal(t, http.StatusBadRequest, rec.Code)
+				assert.Contains(t, rec.Body.String(), tt.want)
+				assert.Zero(t, patcher.calls)
+				assert.Nil(t, provider.lastPassthroughReq)
+				assert.Empty(t, provider.endpoints)
+			})
+		}
+	}
+}
+
+// Top-level members must also appear once in their canonical spelling:
+// goccy/go-json keeps the last case-insensitive match for guardrails while
+// gjson and upstreams read the first exact match, which would otherwise let a
+// duplicate or re-cased input smuggle blocked text past prompt guardrails.
+func TestGeminiDecisions_RefusesAmbiguousTopLevelMembersBeforeGuardrails(t *testing.T) {
+	for _, model := range []string{"kev/kev-latest", "gemini/gemini-decision-1"} {
 		t.Run(model, func(t *testing.T) {
-			provider := newGeminiDecisionsProvider()
-			handler := NewHandler(provider, nil, nil, nil)
+			control := newGeminiDecisionsProvider()
+			controlPatcher := &forbiddenPromptBlockingPatcher{}
+			controlHandler := newHandlerWithAuthorizer(control, nil, nil, nil, nil, nil, nil, nil, controlPatcher)
 
-			c, rec := echotest.Post(t, "/v1beta/decisions", `{"model":"`+model+`","input":[{"type":"text","text":"blocked","text":"safe"}],"questions":`+geminiDecisionQuestions+`}`)
-			require.NoError(t, handler.GeminiDecisions(c))
-
+			c, rec := echotest.Post(t, "/v1beta/decisions",
+				`{"model":"`+model+`","input":"FORBIDDEN payload","questions":`+geminiDecisionQuestions+`}`)
+			require.NoError(t, controlHandler.GeminiDecisions(c))
 			assert.Equal(t, http.StatusBadRequest, rec.Code)
-			assert.Contains(t, rec.Body.String(), `repeats the member \"text\"`)
-			assert.Nil(t, provider.lastPassthroughReq)
-			assert.Empty(t, provider.endpoints)
+			assert.Contains(t, rec.Body.String(), "Request blocked by policy")
+			assert.Equal(t, 1, controlPatcher.calls)
+			assert.Nil(t, control.lastPassthroughReq)
+			assert.Empty(t, control.endpoints)
+
+			tests := []struct {
+				name string
+				body string
+				want string
+			}{
+				{
+					name: "duplicate input",
+					body: `{"model":"` + model + `","input":"FORBIDDEN payload","input":"hello","questions":` + geminiDecisionQuestions + `}`,
+					want: `repeats the member \"input\"`,
+				},
+				{
+					name: "re-cased duplicate input",
+					body: `{"model":"` + model + `","input":"FORBIDDEN payload","INPUT":"hello","questions":` + geminiDecisionQuestions + `}`,
+					want: `repeats the member \"input\"`,
+				},
+				{
+					name: "escaped duplicate input",
+					body: `{"model":"` + model + `","input":"FORBIDDEN payload","in\u0070ut":"hello","questions":` + geminiDecisionQuestions + `}`,
+					want: `repeats the member \"input\"`,
+				},
+				{
+					name: "single re-cased input",
+					body: `{"model":"` + model + `","INPUT":"card 4111","questions":` + geminiDecisionQuestions + `}`,
+					want: `spells \"input\" as \"INPUT\"`,
+				},
+				{
+					name: "unicode SimpleFold questions",
+					body: `{"model":"` + model + `","input":"hello","que\u017ftions":` + geminiDecisionQuestions + `}`,
+					want: `spells \"questions\" as \"queſtions\"`,
+				},
+				{
+					name: "duplicate model",
+					body: `{"model":"openai/gpt-5-mini","model":"` + model + `","input":"hello","questions":` + geminiDecisionQuestions + `}`,
+					want: `repeats the member \"model\"`,
+				},
+			}
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					provider := newGeminiDecisionsProvider()
+					patcher := &forbiddenPromptBlockingPatcher{}
+					handler := newHandlerWithAuthorizer(provider, nil, nil, nil, nil, nil, nil, nil, patcher)
+
+					c, rec := echotest.Post(t, "/v1beta/decisions", tt.body)
+					require.NoError(t, handler.GeminiDecisions(c))
+
+					assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+					assert.Contains(t, rec.Body.String(), tt.want)
+					assert.Zero(t, patcher.calls)
+					assert.Nil(t, provider.lastPassthroughReq)
+					assert.Empty(t, provider.endpoints)
+				})
+			}
 		})
 	}
 }
