@@ -284,7 +284,7 @@ only.
 | `users:read`, `users:write` | `/admin/users` |
 | `budgets:read`, `budgets:write` | `/admin/budgets` |
 | `rate_limits:read`, `rate_limits:write` | `/admin/rate-limits` |
-| `providers:read`, `providers:write` | `/admin/providers/status`, `/admin/provider-credentials`, `/admin/providers/:name/refresh`, `/admin/runtime/refresh` |
+| `providers:read`, `providers:write` | `/admin/providers/status`, `/admin/provider-credentials`, `/admin/providers/refresh`, `/admin/providers/:name/refresh`, `/admin/runtime/refresh` |
 | `models:read`, `models:write` | `/admin/models`, `/admin/virtual-models`, `/admin/model-pricing-overrides` |
 | `guardrails:read`, `guardrails:write` | `/admin/plugins`, `/admin/guardrails` |
 | `workflows:read`, `workflows:write` | `/admin/workflows` |
@@ -954,6 +954,22 @@ curl -X PUT http://localhost:8080/admin/provider-credentials \
 - `billable: false` marks a provider whose cost the caller does not owe you;
   see [Budgets](/features/budgets#non-billable-providers).
 - `DELETE` returns `204`, or `404` for an unknown name.
+
+### Refresh all providers' models
+
+`POST /admin/providers/refresh` refreshes model inventory across all registered
+providers on the receiving replica without running non-provider runtime refresh
+steps (such as API keys, aliases, guardrails, or workflows). It requires
+gateway-wide `providers:write` access. The Providers page exposes this action as
+**Refresh all** in the header bar when at least one provider is enabled.
+
+A successful response returns `added`, `removed`, `providers`, and
+`failed_providers` counts. If some providers fail while at least one succeeds
+(or uses fallback inventory), the endpoint returns `200` with a non-zero
+`failed_providers` count and retains previously known model IDs for the failed
+providers. If no provider inventory can be refreshed, the endpoint returns `503`
+and retains the previous inventory. A refresh that times out waiting for the
+registry returns `504`.
 
 ### Refresh one provider's models
 

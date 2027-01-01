@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -157,4 +158,68 @@ func TestRefreshProviderModelsHTTPProviderChangedDuringFetch(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRefreshAllProviderModelsHTTP(t *testing.T) {
+	t.Run("refreshes all providers and reports delta", func(t *testing.T) {
+		registry := providers.NewModelRegistry()
+		alpha := &handlerMockProvider{models: &core.ModelsResponse{Data: []core.Model{{ID: "m1"}, {ID: "m2"}}}}
+		beta := &handlerMockProvider{models: &core.ModelsResponse{Data: []core.Model{{ID: "b1"}}}}
+		registry.RegisterProviderWithNameAndType(alpha, "alpha", "openai")
+		registry.RegisterProviderWithNameAndType(beta, "beta", "openai")
+		require.NoError(t, registry.Initialize(t.Context()))
+
+		alpha.models = &core.ModelsResponse{Data: []core.Model{{ID: "m2"}, {ID: "m3"}}}
+		beta.err = errors.New("beta offline")
+
+		c, rec := echotest.Post(t, "/admin/providers/refresh", nil)
+		require.NoError(t, NewHandler(nil, registry).RefreshAllProviderModels(c))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+		var got providers.AllProvidersModelRefreshResult
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		assert.Equal(t, 1, got.Added)
+		assert.Equal(t, 1, got.Removed)
+		assert.Equal(t, 2, got.Providers)
+		assert.Equal(t, 1, got.FailedProviders)
+		assert.True(t, registry.Supports("alpha/m3"))
+		assert.False(t, registry.Supports("alpha/m1"))
+	})
+
+	t.Run("all providers fail returns 503", func(t *testing.T) {
+		registry := providers.NewModelRegistry()
+		registry.RegisterProviderWithNameAndType(&handlerMockProvider{err: errors.New("offline")}, "alpha", "openai")
+
+		c, rec := echotest.Post(t, "/admin/providers/refresh", nil)
+		require.NoError(t, NewHandler(nil, registry).RefreshAllProviderModels(c))
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	})
+
+	t.Run("no providers returns 200 with zeros", func(t *testing.T) {
+		registry := providers.NewModelRegistry()
+
+		c, rec := echotest.Post(t, "/admin/providers/refresh", nil)
+		require.NoError(t, NewHandler(nil, registry).RefreshAllProviderModels(c))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+		var got providers.AllProvidersModelRefreshResult
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		assert.Equal(t, providers.AllProvidersModelRefreshResult{}, got)
+	})
+
+	t.Run("no registry returns 503", func(t *testing.T) {
+		c, rec := echotest.Post(t, "/admin/providers/refresh", nil)
+		require.NoError(t, NewHandler(nil, nil).RefreshAllProviderModels(c))
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	})
+
+	t.Run("expired context returns 504", func(t *testing.T) {
+		registry := providers.NewModelRegistry()
+		c, rec := echotest.Post(t, "/admin/providers/refresh", nil)
+		ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+		defer cancel()
+		c.SetRequest(c.Request().WithContext(ctx))
+		require.NoError(t, NewHandler(nil, registry).RefreshAllProviderModels(c))
+		assert.Equal(t, http.StatusGatewayTimeout, rec.Code, rec.Body.String())
+	})
 }

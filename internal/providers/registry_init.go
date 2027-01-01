@@ -32,6 +32,11 @@ func (r *ModelRegistry) Initialize(ctx context.Context) error {
 }
 
 func (r *ModelRegistry) initialize(ctx context.Context) error {
+	_, _, err := r.initializeWithStats(ctx)
+	return err
+}
+
+func (r *ModelRegistry) initializeWithStats(ctx context.Context) (int, int, error) {
 	providers, providerTypes, providerNames := r.snapshotProviders()
 	configuredProviderModels, configuredProviderModelsModes := r.snapshotConfiguredProviderModels()
 
@@ -51,7 +56,7 @@ func (r *ModelRegistry) initialize(ctx context.Context) error {
 		// sweep: apply the now-empty inventory instead of erroring and leaving
 		// the removed provider's stale models routable.
 		r.applyFetchedInventory(providerTypes, fetched, 0)
-		return nil
+		return 0, 0, nil
 	}
 
 	if fetched.totalModels == 0 {
@@ -65,13 +70,13 @@ func (r *ModelRegistry) initialize(ctx context.Context) error {
 		// recheck path as soon as a healthy alternative reappears.
 		r.applyFetchedProviderRuntimeUpdates(&fetched)
 		if fetched.failedProviders == len(providers) {
-			return fmt.Errorf("failed to fetch models from any provider")
+			return len(providers), fetched.failedProviders, fmt.Errorf("failed to fetch models from any provider")
 		}
-		return fmt.Errorf("no models available: providers returned empty model lists")
+		return len(providers), fetched.failedProviders, fmt.Errorf("no models available: providers returned empty model lists")
 	}
 
 	r.applyFetchedInventory(providerTypes, fetched, len(providers))
-	return nil
+	return len(providers), fetched.failedProviders, nil
 }
 
 // snapshotProviders copies the registry's provider slice and type/name maps

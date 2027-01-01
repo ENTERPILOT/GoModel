@@ -35,11 +35,76 @@ type ProviderModelRefreshDelta struct {
 	Removed int `json:"removed"`
 }
 
+// AllProvidersModelRefreshResult summarizes a provider-scoped refresh across all
+// registered providers.
+type AllProvidersModelRefreshResult struct {
+	Added           int `json:"added"`
+	Removed         int `json:"removed"`
+	Providers       int `json:"providers"`
+	FailedProviders int `json:"failed_providers"`
+}
+
 // RefreshNamedProviderModels refreshes only the configured provider with this name.
 func (r *ModelRegistry) RefreshNamedProviderModels(ctx context.Context, providerName string) (ProviderModelRefreshDelta, error) {
 	var delta ProviderModelRefreshDelta
 	_, err := r.refreshProviderModels(ctx, providerName, providerListingTimeout, false, &delta)
 	return delta, err
+}
+
+// RefreshAllProviderModels refreshes model inventory across all registered
+// providers without triggering non-provider runtime refresh steps.
+func (r *ModelRegistry) RefreshAllProviderModels(ctx context.Context) (AllProvidersModelRefreshResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	release, err := r.acquireRefresh(ctx)
+	if err != nil {
+		return AllProvidersModelRefreshResult{}, err
+	}
+	defer release()
+
+	before := r.snapshotPublishedProviderModelIDs()
+	providerCount, failedProviders, err := r.initializeWithStats(ctx)
+	result := AllProvidersModelRefreshResult{
+		Providers:       providerCount,
+		FailedProviders: failedProviders,
+	}
+	if err != nil {
+		return result, err
+	}
+
+	after := r.snapshotPublishedProviderModelIDs()
+	for providerName, afterIDs := range after {
+		beforeIDs := before[providerName]
+		for id := range afterIDs {
+			if _, existed := beforeIDs[id]; !existed {
+				result.Added++
+			}
+		}
+	}
+	for providerName, beforeIDs := range before {
+		afterIDs := after[providerName]
+		for id := range beforeIDs {
+			if _, remains := afterIDs[id]; !remains {
+				result.Removed++
+			}
+		}
+	}
+	return result, nil
+}
+
+func (r *ModelRegistry) snapshotPublishedProviderModelIDs() map[string]map[string]struct{} {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	snapshot := make(map[string]map[string]struct{}, len(r.modelsByProvider))
+	for providerName, models := range r.modelsByProvider {
+		ids := make(map[string]struct{}, len(models))
+		for id := range models {
+			ids[id] = struct{}{}
+		}
+		snapshot[providerName] = ids
+	}
+	return snapshot
 }
 
 // refreshSavedProviderModels refreshes the one provider a credential save

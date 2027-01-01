@@ -70,6 +70,7 @@ func (h *Handler) RegisterRoutes(g RouteRegistrar) {
 	g.GET("/media/:id", h.Media, can(ext.AdminRequestBodiesRead))
 
 	g.GET("/providers/status", h.ProviderStatus, gateway(ext.AdminProvidersRead))
+	g.POST("/providers/refresh", h.RefreshAllProviderModels, gateway(ext.AdminProvidersWrite))
 	g.POST("/providers/:name/refresh", h.RefreshProviderModels, gateway(ext.AdminProvidersWrite))
 	g.POST("/runtime/refresh", h.RefreshRuntime, gateway(ext.AdminProvidersWrite))
 
