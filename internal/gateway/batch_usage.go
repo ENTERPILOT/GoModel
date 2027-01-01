@@ -244,7 +244,12 @@ func logBatchUsage(
 	repeated := claim != nil && claim.repeated()
 	for _, entry := range entries {
 		entry.Repeated = repeated
-		usageLogger.Write(entry)
+		// A batch can hold more entries than the logger buffers, so wait for
+		// space. Without it the usage stays unmarked, and a later fetch
+		// writes it again.
+		if !usage.WriteWait(usageLogger, entry) {
+			return false
+		}
 	}
 	now := time.Now().UTC()
 	stored.UsageLoggedAt = &now

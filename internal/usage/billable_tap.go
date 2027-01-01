@@ -26,6 +26,12 @@ func (t *BillableTap) Write(entry *UsageEntry) {
 	t.inner.Write(entry)
 }
 
+// WriteWait is Write for the package's WriteWait.
+func (t *BillableTap) WriteWait(entry *UsageEntry) bool {
+	t.mark(entry)
+	return WriteWait(t.inner, entry)
+}
+
 // StampBilling implements BillingStamper. The provider is looked up once per
 // entry: Write records a stamped entry with the decision its returned cost was
 // calculated with, even if the provider's setting changed in between.

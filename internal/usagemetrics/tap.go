@@ -32,6 +32,17 @@ func NewTap(inner usage.LoggerInterface, callers *Callers, recorders ...Recorder
 }
 
 func (t *Tap) Write(entry *usage.UsageEntry) {
+	t.record(entry)
+	t.inner.Write(entry)
+}
+
+// WriteWait is Write for usage.WriteWait.
+func (t *Tap) WriteWait(entry *usage.UsageEntry) bool {
+	t.record(entry)
+	return usage.WriteWait(t.inner, entry)
+}
+
+func (t *Tap) record(entry *usage.UsageEntry) {
 	// A repeated entry was counted when this process first wrote it.
 	if entry != nil && !entry.Repeated {
 		if sample := newSample(entry); !sample.empty() {
@@ -41,7 +52,6 @@ func (t *Tap) Write(entry *usage.UsageEntry) {
 			}
 		}
 	}
-	t.inner.Write(entry)
 }
 
 // SetLivePublisher forwards the dashboard publisher to the wrapped logger, so
