@@ -909,10 +909,19 @@ without a restart.
 rotation set), `base_url`, `api_version`, `backend`, `auth_type`, `api_mode`,
 `vertex_project`, `vertex_location`, `service_account_file`,
 `service_account_json`, `service_account_json_base64`, `gcp_scope`,
-`proxy_url`, `models`, `session_sticky_keys`, `billable`, and `enabled`.
+`proxy_url`, `models`, `models_mode`, `session_sticky_keys`, `billable`,
+`circuit_breaker_enabled`, and `enabled`.
 `session_sticky_keys`, `billable`, and `enabled` default to `true` for a new
 provider; when omitted on an update they keep their stored value. A disabled
 provider stays on file but is unregistered from routing.
+
+`circuit_breaker_enabled` overrides the global circuit breaker: `true` enables
+it when the provider's effective `failure_threshold` is positive, `false`
+disables it so every request is attempted, and `null` clears the override to
+inherit the global setting. Omitting it keeps the stored value. Concurrent
+edits are version-checked: the loser returns HTTP `400` and must reload and
+save again. The dashboard exposes the same choice as **Inherit global
+default**, **Enabled**, and **Disabled** under the form's advanced fields.
 
 ```bash
 curl -X PUT http://localhost:8080/admin/provider-credentials \

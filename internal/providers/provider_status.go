@@ -45,8 +45,10 @@ type SanitizedProviderConfig struct {
 	Models     []string `json:"models,omitempty"`
 	// ModelsMode is the provider's override of the global configured
 	// provider models mode; empty when the global mode applies.
-	ModelsMode        string `json:"models_mode,omitempty"`
-	SessionStickyKeys bool   `json:"session_sticky_keys"`
+	ModelsMode string `json:"models_mode,omitempty"`
+	// CircuitBreakerEnabled is nil when the provider inherits the global setting.
+	CircuitBreakerEnabled *bool `json:"circuit_breaker_enabled" extensions:"x-nullable"`
+	SessionStickyKeys     bool  `json:"session_sticky_keys"`
 	// Billable is false for a provider whose cost the caller does not owe the
 	// operator; see config.RawProviderConfig.Billable.
 	Billable bool `json:"billable"`
@@ -130,15 +132,16 @@ func SanitizeProviderConfigs(configs map[string]ProviderConfig) []SanitizedProvi
 		}
 
 		result = append(result, SanitizedProviderConfig{
-			Name:              strings.TrimSpace(name),
-			Type:              strings.TrimSpace(cfg.Type),
-			BaseURL:           strings.TrimSpace(cfg.BaseURL),
-			APIVersion:        strings.TrimSpace(cfg.APIVersion),
-			Models:            models,
-			ModelsMode:        string(cfg.ModelsMode),
-			SessionStickyKeys: cfg.SessionStickyKeys,
-			Billable:          cfg.Billable,
-			ProxyURL:          sanitizedProxy(cfg),
+			Name:                  strings.TrimSpace(name),
+			Type:                  strings.TrimSpace(cfg.Type),
+			BaseURL:               strings.TrimSpace(cfg.BaseURL),
+			APIVersion:            strings.TrimSpace(cfg.APIVersion),
+			Models:                models,
+			ModelsMode:            string(cfg.ModelsMode),
+			CircuitBreakerEnabled: cfg.CircuitBreakerEnabled,
+			SessionStickyKeys:     cfg.SessionStickyKeys,
+			Billable:              cfg.Billable,
+			ProxyURL:              sanitizedProxy(cfg),
 			Resilience: SanitizedResilienceConfig{
 				Retry: SanitizedRetryConfig{
 					RetryOnStatuses: cfg.Resilience.Retry.RetryOnStatuses,

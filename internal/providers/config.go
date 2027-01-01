@@ -84,9 +84,19 @@ type ProviderConfig struct {
 	// and price cap. Zero value keeps every model.
 	ModelFilter config.ModelFilter
 	Resilience  config.ResilienceConfig
+	// CircuitBreakerEnabled preserves the declared provider override; nil means
+	// the provider inherits the global circuit-breaker setting.
+	CircuitBreakerEnabled *bool
 	// WorkloadIdentity, when configured and no API key is set, authenticates
 	// with tokens exchanged for the workload's platform identity.
 	WorkloadIdentity config.WorkloadIdentityConfig
+}
+
+func declaredCircuitBreakerEnabled(raw config.RawProviderConfig) *bool {
+	if raw.Resilience == nil || raw.Resilience.CircuitBreaker == nil {
+		return nil
+	}
+	return raw.Resilience.CircuitBreaker.Enabled
 }
 
 // resolveProviders applies env var overrides to the raw YAML provider map,
@@ -366,6 +376,7 @@ func buildProviderConfig(raw config.RawProviderConfig, global config.ResilienceC
 		ModelMetadataOverrides:   config.ProviderModelMetadataOverrides(raw.Models),
 		ModelFilter:              raw.ModelFilter.Normalize(),
 		Resilience:               global,
+		CircuitBreakerEnabled:    declaredCircuitBreakerEnabled(raw),
 		WorkloadIdentity:         raw.WorkloadIdentity,
 	}
 	if resolved.Type == "llmd" {

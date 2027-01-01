@@ -13,6 +13,7 @@ const (
 	CredentialFieldAPIKeys                  = "api_keys"
 	CredentialFieldSessionStickyKeys        = "session_sticky_keys"
 	CredentialFieldBillable                 = "billable"
+	CredentialFieldCircuitBreakerEnabled    = "circuit_breaker_enabled"
 	CredentialFieldBaseURL                  = "base_url"
 	CredentialFieldAPIVersion               = "api_version"
 	CredentialFieldBackend                  = "backend"
@@ -103,7 +104,7 @@ func credentialSchema(providerType string, spec DiscoveryConfig) CredentialSchem
 		fields = defaultCredentialFields(spec)
 	}
 	schema := CredentialSchema{Type: providerType, DefaultBaseURL: spec.DefaultBaseURL,
-		Fields: make([]CredentialField, 0, len(fields)+5)}
+		Fields: make([]CredentialField, 0, len(fields)+6)}
 	schema.Fields = append(schema.Fields, fields...)
 	for _, field := range fields {
 		if field.Name == CredentialFieldAPIKeys {
@@ -119,7 +120,8 @@ func credentialSchema(providerType string, spec DiscoveryConfig) CredentialSchem
 			string(config.ConfiguredProviderModelsModeAllowlist),
 			string(config.ConfiguredProviderModelsModeMerge),
 		}},
-		CredentialField{Name: CredentialFieldBillable, Advanced: true})
+		CredentialField{Name: CredentialFieldBillable, Advanced: true},
+		CredentialField{Name: CredentialFieldCircuitBreakerEnabled, Advanced: true})
 	return schema
 }
 

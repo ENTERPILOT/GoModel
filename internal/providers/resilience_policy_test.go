@@ -65,13 +65,14 @@ func TestSanitizedStatusListsDistinguishInheritFromDisabled(t *testing.T) {
 	require.NoError(t, err)
 
 	sanitized := SanitizeProviderConfigs(map[string]ProviderConfig{"test": buildProviderConfig(raw, global)})[0]
-	encoded, err := json.Marshal(sanitized.Resilience)
+	encoded, err := json.Marshal(sanitized)
 	require.NoError(t, err)
 
 	// An operator reading the admin API must be able to tell "no status
 	// triggers" from "inherits the defaults"; both survive as distinct JSON.
 	require.Contains(t, string(encoded), `"retry_on_statuses":[]`, "disabled retry statuses must serialize as an empty list: %s", encoded)
 	require.Contains(t, string(encoded), `"failure_on_statuses":["429","5xx"]`, "inherited breaker statuses must serialize as the defaults: %s", encoded)
+	require.Contains(t, string(encoded), `"circuit_breaker_enabled":null`, "an inherited breaker must remain distinguishable from an unsupported field: %s", encoded)
 }
 
 func TestFactoryAcceptsValidResilience(t *testing.T) {

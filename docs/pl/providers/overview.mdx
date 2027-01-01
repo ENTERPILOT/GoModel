@@ -50,6 +50,28 @@ rozliczane na zero. Ustawisz je przez `providers.<name>.billable: false` w
 `1`, `0`, `t`, `F` lub `TRUE`), blokuje start, więc literówka nigdy nie zostawi
 providera przypadkiem rozliczanego; pusta wartość jest ignorowana. Zobacz [Budżety](/pl/features/budgets#providerzy-nierozliczani).
 
+Każdy provider ma też nadpisanie Circuit Breakera. **Dziedzicz globalną
+wartość** używa ustawienia globalnego, **Włączony** używa Circuit Breakera dla
+tego providera, gdy jego efektywny `failure_threshold` jest dodatni (`0` nie
+tworzy breakera), a **Wyłączony** wyłącza Circuit Breaker, więc każdy request
+jest próbowany. Efektywny próg dziedziczy `CIRCUIT_BREAKER_FAILURE_THRESHOLD`
+lub YAML `resilience.circuit_breaker.failure_threshold`; providerzy YAML mogą
+go nadpisać przez `providers.<name>.resilience.circuit_breaker.failure_threshold`.
+Kontrolka **Circuit Breaker** wśród pól
+zaawansowanych formularza dashboardu oraz `circuit_breaker_enabled` w
+`PUT /admin/provider-credentials` (`true`, `false` lub `null`, aby usunąć
+nadpisanie) dotyczą tylko providerów zarządzanych w dashboardzie. Providerzy
+zadeklarowani w `config.yaml` lub zmiennych środowiskowych są tylko do odczytu
+w dashboardzie i Admin API; skonfiguruj ich nadpisanie deklaratywnie przez
+`providers.<name>.resilience.circuit_breaker.enabled` w `config.yaml` i dodaj
+odpowiedni `type` w tym wpisie YAML. Zobacz
+[Odporność na awarie](/pl/advanced/resilience).
+
+Włącz to nadpisanie dopiero, gdy każdy działający replika bramy go obsługuje.
+Podczas uaktualnienia kroczącego lub wycofania starsze repliki ignorują
+zapisane pole i zachowują poprzednie działanie Circuit Breakera, dopóki nie
+opuszczą serwisu.
+
 ## Obsługiwani providerzy
 
 Przykładowe identyfikatory modeli są poglądowe i mogą się zmienić; aktualne

@@ -48,6 +48,19 @@ func (s *fakeCredentialStore) Get(_ context.Context, name string) (*ManagedProvi
 func (s *fakeCredentialStore) Upsert(_ context.Context, cred ManagedProviderCredential) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	cred.rowVersion = s.rows[cred.Name].rowVersion + 1
+	s.rows[cred.Name] = cred
+	return nil
+}
+
+func (s *fakeCredentialStore) UpsertCAS(_ context.Context, cred ManagedProviderCredential, expected *ManagedProviderCredential) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stored, ok := s.rows[cred.Name]
+	if ok != (expected != nil) || (ok && expected.rowVersion != stored.rowVersion) {
+		return ErrCredentialConflict
+	}
+	cred.rowVersion = stored.rowVersion + 1
 	s.rows[cred.Name] = cred
 	return nil
 }
@@ -456,10 +469,73 @@ func TestCredentialsService_ConfiguredProvidersCarryGlobalResilience(t *testing.
 	}
 }
 
+func TestCredentialsService_CircuitBreakerOverrideFollowsTheRow(t *testing.T) {
+	ctx := t.Context()
+	global := config.ResilienceConfig{CircuitBreaker: config.DefaultCircuitBreakerConfig()}
+	svc, err := NewCredentialsService(ctx, newCredentialsTestFactory(t), NewModelRegistry(), newFakeCredentialStore(), nil, global, nil)
+	require.NoError(t, err)
+
+	cred := ManagedProviderCredential{Name: "flaky", Type: "test", APIKeys: []string{"sk-test"}, Enabled: true}
+	require.NoError(t, svc.Upsert(ctx, cred))
+	require.Len(t, svc.ConfiguredProviders(), 1)
+	assert.True(t, svc.ConfiguredProviders()[0].Resilience.CircuitBreaker.Enabled, "nil override inherits the global setting")
+
+	cred.CircuitBreakerEnabled = new(false)
+	require.NoError(t, svc.Upsert(ctx, cred))
+	assert.False(t, svc.ConfiguredProviders()[0].Resilience.CircuitBreaker.Enabled)
+
+	cred.CircuitBreakerEnabled = nil
+	require.NoError(t, svc.Upsert(ctx, cred))
+	assert.True(t, svc.ConfiguredProviders()[0].Resilience.CircuitBreaker.Enabled, "clearing the override restores the global setting")
+
+	cred.CircuitBreakerEnabled = new(true)
+	require.NoError(t, svc.Upsert(ctx, cred))
+	assert.True(t, svc.ConfiguredProviders()[0].Resilience.CircuitBreaker.Enabled)
+}
+
+type changedDuringCASStore struct {
+	*fakeCredentialStore
+	changed bool
+}
+
+func (s *changedDuringCASStore) UpsertCAS(ctx context.Context, cred ManagedProviderCredential, expected *ManagedProviderCredential) error {
+	if expected != nil && !s.changed {
+		s.changed = true
+		current, err := s.fakeCredentialStore.Get(ctx, cred.Name)
+		if err != nil {
+			return err
+		}
+		changed := *current
+		changed.CircuitBreakerEnabled = new(false)
+		if err := s.fakeCredentialStore.Upsert(ctx, changed); err != nil {
+			return err
+		}
+	}
+	return s.fakeCredentialStore.UpsertCAS(ctx, cred, expected)
+}
+
+func TestCredentialsService_CASReportsAChangeAfterTheFinalRead(t *testing.T) {
+	ctx := t.Context()
+	store := &changedDuringCASStore{fakeCredentialStore: newFakeCredentialStore()}
+	svc, err := NewCredentialsService(ctx, newCredentialsTestFactory(t), NewModelRegistry(), store, nil, config.ResilienceConfig{}, nil)
+	require.NoError(t, err)
+	require.NoError(t, svc.Upsert(ctx, ManagedProviderCredential{Name: "flaky", Type: "test", APIKeys: []string{"sk-test"}, Enabled: true}))
+
+	err = svc.Upsert(ctx, ManagedProviderCredential{Name: "flaky", Type: "test", APIKeys: []string{"sk-test"}, Enabled: true, CircuitBreakerEnabled: new(true)})
+	require.ErrorIs(t, err, ErrCredentialConflict)
+}
+
 type unconfirmedCredentialStore struct{ *fakeCredentialStore }
 
 func (s unconfirmedCredentialStore) Upsert(ctx context.Context, cred ManagedProviderCredential) error {
 	if err := s.fakeCredentialStore.Upsert(ctx, cred); err != nil {
+		return err
+	}
+	return encryption.ErrSealUnconfirmed
+}
+
+func (s unconfirmedCredentialStore) UpsertCAS(ctx context.Context, cred ManagedProviderCredential, expected *ManagedProviderCredential) error {
+	if err := s.fakeCredentialStore.UpsertCAS(ctx, cred, expected); err != nil {
 		return err
 	}
 	return encryption.ErrSealUnconfirmed

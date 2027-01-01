@@ -45,12 +45,14 @@ func TestSQLCredentialStoreReopenKeepsRows(t *testing.T) {
 	runSQLCredentialStoreTest(t, func(t *testing.T, store *SQLCredentialStore, db sqlx.DB) {
 		ctx := context.Background()
 		sticky := false
+		circuitBreakerEnabled := false
 		err := store.Upsert(ctx, ManagedProviderCredential{
-			Name:              "my-openai",
-			Type:              "openai",
-			APIKeys:           []string{"sk-one"},
-			SessionStickyKeys: &sticky,
-			Enabled:           true,
+			Name:                  "my-openai",
+			Type:                  "openai",
+			APIKeys:               []string{"sk-one"},
+			SessionStickyKeys:     &sticky,
+			CircuitBreakerEnabled: &circuitBreakerEnabled,
+			Enabled:               true,
 		})
 		require.NoError(t, err)
 
@@ -65,5 +67,7 @@ func TestSQLCredentialStoreReopenKeepsRows(t *testing.T) {
 		require.Equal(t, []string{"sk-one"}, got.APIKeys)
 		require.NotNil(t, got.SessionStickyKeys)
 		require.False(t, *got.SessionStickyKeys)
+		require.NotNil(t, got.CircuitBreakerEnabled)
+		require.False(t, *got.CircuitBreakerEnabled)
 	})
 }

@@ -222,7 +222,9 @@ export function providerCircuitBreakerSummary(provider) {
       ? provider.config.resilience.circuit_breaker
       : null;
   if (!breaker) return "-";
-  if (breaker.enabled === false) return m.common_disabled();
+  if (breaker.enabled === false || breaker.failure_threshold <= 0) {
+    return m.common_disabled();
+  }
   const slowCall = breaker.slow_call_threshold;
   return (
     String(breaker.failure_threshold) +

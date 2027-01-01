@@ -83,6 +83,28 @@ func (s *sealedCredentialStore) Upsert(ctx context.Context, cred ManagedProvider
 	return s.confirmKey(ctx, cred, sealed)
 }
 
+func (s *sealedCredentialStore) UpsertCAS(ctx context.Context, cred ManagedProviderCredential, expected *ManagedProviderCredential) error {
+	sealed, err := s.seal(cred)
+	if err != nil {
+		return err
+	}
+	if expected != nil {
+		sealedExpected, sealErr := s.seal(*expected)
+		if sealErr != nil {
+			return sealErr
+		}
+		expected = &sealedExpected
+	}
+	cas, ok := s.CredentialStore.(credentialCASStore)
+	if !ok {
+		return s.CredentialStore.Upsert(ctx, sealed)
+	}
+	if err := cas.UpsertCAS(ctx, sealed, expected); err != nil {
+		return err
+	}
+	return s.confirmKey(ctx, cred, sealed)
+}
+
 // seal returns a copy of cred with its secrets sealed; the caller's slice
 // never ends up holding ciphertext.
 func (s *sealedCredentialStore) seal(cred ManagedProviderCredential) (ManagedProviderCredential, error) {

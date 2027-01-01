@@ -111,6 +111,22 @@ func TestCredentialsServiceRefreshKeepsRunningProviderWhenEditDoesNotBuild(t *te
 	assert.Contains(t, reader.service.Skipped(), "flaky")
 }
 
+func TestCredentialsServiceRefreshFailsWhileABreakerEnableCannotBuild(t *testing.T) {
+	ctx := t.Context()
+	store := newFakeCredentialStore()
+	reader := newCredentialsInstance(t, store)
+	disabled := false
+	require.NoError(t, store.Upsert(ctx, ManagedProviderCredential{Name: "flaky", Type: "test", APIKeys: []string{"sk"}, Enabled: true, CircuitBreakerEnabled: &disabled}))
+	require.NoError(t, reader.service.Refresh(ctx))
+	running := reader.registry.ProviderByName("flaky")
+	require.NotNil(t, running)
+
+	enabled := true
+	require.NoError(t, store.Upsert(ctx, ManagedProviderCredential{Name: "flaky", Type: "test", Enabled: true, CircuitBreakerEnabled: &enabled}))
+	require.Error(t, reader.service.Refresh(ctx))
+	assert.Same(t, running, reader.registry.ProviderByName("flaky"))
+}
+
 // A save's own refresh, after its store round trip, must not rebuild the
 // provider it just installed: a rebuild drops its models until they are
 // fetched again.

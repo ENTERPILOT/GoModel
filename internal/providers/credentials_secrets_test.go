@@ -422,6 +422,16 @@ func (s *sealUnconfirmedCredentialStore) Upsert(ctx context.Context, cred Manage
 	return nil
 }
 
+func (s *sealUnconfirmedCredentialStore) UpsertCAS(ctx context.Context, cred ManagedProviderCredential, expected *ManagedProviderCredential) error {
+	if err := s.fakeCredentialStore.UpsertCAS(ctx, cred, expected); err != nil {
+		return err
+	}
+	if s.unconfirmed {
+		return encryption.ErrSealUnconfirmed
+	}
+	return nil
+}
+
 // A save whose data key is unconfirmed was written: it is applied, the
 // secrets it replaced are released, and the ones it wrote are kept.
 func TestCredentialsService_UnconfirmedSaveKeepsWhatItWrote(t *testing.T) {

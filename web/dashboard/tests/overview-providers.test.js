@@ -144,6 +144,12 @@ test("provider helper methods format configured models and resilience summaries"
     }),
     "Disabled",
   );
+  assert.equal(
+    providerCircuitBreakerSummary({
+      config: { resilience: { circuit_breaker: { enabled: true, failure_threshold: 0 } } },
+    }),
+    "Disabled",
+  );
 });
 
 test("providerDocUrl links provider types with docs and stays empty otherwise", () => {
