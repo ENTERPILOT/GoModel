@@ -24,15 +24,30 @@ type passthroughService struct {
 
 // validatePassthroughAccess checks a body that names a model like any model
 // call. A request that names none, such as GET /files, acts on the whole
-// provider account, so the caller must be granted the whole provider.
+// provider account, so the caller must be granted the whole provider. The
+// models a body lists as fallbacks are checked as well.
 func (s *passthroughService) validatePassthroughAccess(ctx context.Context, info *core.PassthroughRouteInfo) error {
 	if s.modelAuthorizer == nil {
 		return nil
 	}
 	if selector, ok := passthroughAccessSelector(s.provider, info); ok {
-		return s.modelAuthorizer.ValidateModelAccess(ctx, core.RequestedModelSelector{}, selector)
+		if err := s.modelAuthorizer.ValidateModelAccess(ctx, core.RequestedModelSelector{}, selector); err != nil {
+			return err
+		}
+	} else if err := s.modelAuthorizer.ValidateProviderAccess(ctx, info.ProviderName); err != nil {
+		return err
 	}
-	return s.modelAuthorizer.ValidateProviderAccess(ctx, info.ProviderName)
+	// OpenRouter may answer from any model in the body's "models" array.
+	for _, model := range info.FallbackModels {
+		fallback := *info
+		fallback.Model = model
+		if selector, ok := passthroughAccessSelector(s.provider, &fallback); ok {
+			if err := s.modelAuthorizer.ValidateModelAccess(ctx, core.RequestedModelSelector{}, selector); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *passthroughService) ProviderPassthrough(c *echo.Context) error {

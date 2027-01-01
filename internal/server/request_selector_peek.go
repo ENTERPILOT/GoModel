@@ -24,6 +24,8 @@ type requestBodySelectorHints struct {
 	// modelAmbiguous reports a complete body that names a model more than
 	// once, so no single value can be trusted.
 	modelAmbiguous bool
+	// fallbackModels lists the models named by the body's "models" member.
+	fallbackModels []string
 }
 
 // seedRequestBodySelectorHints records the model, provider, and stream hints a
@@ -58,6 +60,7 @@ func seedRequestBodySelectorHints(req *http.Request, bodyMode core.BodyMode, env
 		if hints.modelAmbiguous {
 			core.MarkPassthroughModelAmbiguous(env)
 		}
+		core.SetPassthroughFallbackModels(env, hints.fallbackModels)
 		return nil
 	}
 
@@ -134,7 +137,9 @@ func peekCompleteRequestBodySelectorHints(req *http.Request, limit int64) (reque
 	if err != nil {
 		return requestBodySelectorHints{}, err
 	}
-	return decodeCompleteRequestBodySelectorHints(bytes.NewReader(body)), nil
+	hints := decodeCompleteRequestBodySelectorHints(bytes.NewReader(body))
+	hints.fallbackModels = core.FallbackModels(body)
+	return hints, nil
 }
 
 func (hints requestBodySelectorHints) independentStreamHint() requestBodySelectorHints {
