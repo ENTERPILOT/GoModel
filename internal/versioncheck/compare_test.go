@@ -28,6 +28,11 @@ func TestIsNewer(t *testing.T) {
 		{"build metadata does not mask a bump", "1.0.0+core.0.1.81", "1.0.1", true},
 		{"shorter current padded with zeroes", "1.0", "1.0.1", true},
 		{"dev build never reports an update", "dev", "0.1.82", false},
+		{"edge newer build", "edge.100.abc1234", "edge.101.def5678", true},
+		{"edge same build", "edge.100.abc1234", "edge.100.abc1234", false},
+		{"edge older build", "edge.101.def5678", "edge.100.abc1234", false},
+		{"edge never compares with release", "edge.100.abc1234", "0.2.14", false},
+		{"release never compares with edge", "0.2.14", "edge.101.def5678", false},
 		{"empty current", "", "0.1.82", false},
 		{"empty latest", "0.1.81", "", false},
 		{"garbage manifest", "0.1.81", "<!doctype html>", false},
@@ -60,6 +65,34 @@ func TestIsNewer(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := IsNewer(tt.current, tt.latest)
 			require.Equal(t, tt.want, got, "IsNewer(%q, %q) = %v, want %v", tt.current, tt.latest, got, tt.want)
+		})
+	}
+}
+
+func TestParseEdgeCount(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want int
+		ok   bool
+	}{
+		{"valid edge build", "edge.100.abc1234", 100, true},
+		{"release version", "1.2.3", 0, false},
+		{"legacy edge metadata", "1.2.3+edge.100.abc1234", 0, false},
+		{"missing short sha", "edge.100", 0, false},
+		{"nonnumeric count", "edge.two.abc1234", 0, false},
+		{"zero count", "edge.0.abc1234", 0, false},
+		{"negative count", "edge.-1.abc1234", 0, false},
+		{"bad short sha", "edge.100.zzzzzzz", 0, false},
+		{"short sha too short", "edge.100.abc123", 0, false},
+		{"short sha too long", "edge.100.abc12345", 0, false},
+		{"extra field", "edge.100.abc1234.extra", 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := parseEdgeCount(tt.raw)
+			require.Equal(t, tt.ok, ok, "parseEdgeCount(%q) ok", tt.raw)
+			require.Equal(t, tt.want, got, "parseEdgeCount(%q) count", tt.raw)
 		})
 	}
 }

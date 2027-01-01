@@ -29,9 +29,9 @@ type VersionCheckConfig struct {
 	// Default: 5
 	TimeoutSeconds int `yaml:"timeout_seconds" env:"GOMODEL_VERSION_CHECK_TIMEOUT_SECONDS"`
 
-	// MaxDailyChecks caps how many manifest requests this gateway makes per
-	// day in total, so a hostile client cycling cookies cannot turn /version
-	// into an outbound request amplifier.
+	// MaxDailyChecks caps manifest requests per day, so a hostile client
+	// cycling cookies cannot turn /version into an outbound request amplifier.
+	// Edge builds check both release and edge manifests, using two requests.
 	// Default: 500
 	MaxDailyChecks int `yaml:"max_daily_checks" env:"GOMODEL_VERSION_CHECK_MAX_DAILY"`
 }

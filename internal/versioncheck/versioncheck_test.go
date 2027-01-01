@@ -95,6 +95,85 @@ func TestRefreshReportsUpdate(t *testing.T) {
 	require.NotEmpty(t, status.CheckedAt)
 }
 
+func TestRefreshUsesEdgeManifestForEdgeBuild(t *testing.T) {
+	var manifestPath string
+	checker, _ := newTestChecker(t, Config{Version: "edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
+		manifestPath = r.URL.Path
+		_, _ = w.Write([]byte("edge.101.def5678\n"))
+	})
+
+	status, err := checker.Refresh(context.Background(), Beacon{})
+	require.NoError(t, err)
+	require.Equal(t, "/version/edge.txt", manifestPath)
+	require.Equal(t, "edge.101.def5678", status.Latest)
+	require.True(t, status.UpdateAvailable)
+}
+
+func TestRefreshReportsNoUpdateForMatchingEdgeBuild(t *testing.T) {
+	const edge = "edge.100.abc1234"
+	var manifestPath string
+	checker, _ := newTestChecker(t, Config{Version: edge}, func(w http.ResponseWriter, r *http.Request) {
+		manifestPath = r.URL.Path
+		_, _ = w.Write([]byte(edge + "\n"))
+	})
+
+	status, err := checker.Refresh(context.Background(), Beacon{})
+	require.NoError(t, err)
+	require.Equal(t, "/version/edge.txt", manifestPath)
+	require.Equal(t, edge, status.Latest)
+	require.False(t, status.UpdateAvailable)
+}
+
+func TestRefreshRejectsReleaseVersionInEdgeManifest(t *testing.T) {
+	var manifestPath string
+	checker, _ := newTestChecker(t, Config{Version: "edge.100.abc1234"}, func(w http.ResponseWriter, r *http.Request) {
+		manifestPath = r.URL.Path
+		_, _ = w.Write([]byte("0.2.14\n"))
+	})
+
+	status, err := checker.Refresh(context.Background(), Beacon{})
+	require.Error(t, err)
+	require.Equal(t, "/version/edge.txt", manifestPath)
+	require.Empty(t, status.Latest)
+}
+
+func TestRefreshRejectsMalformedReleaseManifest(t *testing.T) {
+	checker, _ := newTestChecker(t, Config{Version: "0.2.13"}, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("not-a-version\n"))
+	})
+
+	status, err := checker.Refresh(context.Background(), Beacon{})
+	require.Error(t, err)
+	require.Empty(t, status.Latest)
+}
+
+func TestRefreshAllowsEdgeManifestWithdrawal(t *testing.T) {
+	checker, _ := newTestChecker(t, Config{Version: "edge.101.def5678"}, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("edge.100.abc1234"))
+	})
+
+	checker.mu.Lock()
+	checker.latest = "edge.100.abc1234"
+	checker.checkedAt = time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)
+	checker.mu.Unlock()
+
+	status, err := checker.Refresh(context.Background(), Beacon{})
+	require.NoError(t, err)
+	require.Equal(t, "edge.100.abc1234", status.Latest)
+	require.False(t, status.UpdateAvailable)
+}
+
+func TestRefreshIgnoresOlderEdgeManifest(t *testing.T) {
+	checker, _ := newTestChecker(t, Config{Version: "edge.100.abc1234"}, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("edge.99.def5678"))
+	})
+
+	status, err := checker.Refresh(context.Background(), Beacon{})
+	require.NoError(t, err)
+	require.Equal(t, "edge.99.def5678", status.Latest)
+	require.False(t, status.UpdateAvailable)
+}
+
 func TestRefreshSendsIdentityHeaders(t *testing.T) {
 	var got http.Header
 	checker, _ := newTestChecker(t, Config{

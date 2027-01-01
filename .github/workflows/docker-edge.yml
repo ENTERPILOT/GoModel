@@ -1,0 +1,154 @@
+name: Edge Image
+
+# A failed or cancelled CI run does not trigger this workflow. Re-run the
+# failed CI workflow so a successful completion can publish the edge image.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  docker-edge:
+    name: Build, push, and publish edge image
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    concurrency:
+      group: docker-edge
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download dashboard build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dashboard-dist
+          path: internal/admin/dashboard/static/dist
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify dashboard build
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -s internal/admin/dashboard/static/dist/index.html ]]; then
+            echo "::error::Downloaded dashboard build is missing index.html"
+            exit 1
+          fi
+
+      - name: Set build metadata
+        id: build_meta
+        shell: bash
+        env:
+          COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKERHUB_PROJECT_NAME: ${{ secrets.DOCKERHUB_PROJECT_NAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+
+          [[ -n "${DOCKER_USERNAME:-}" ]] || fail "DOCKER_USERNAME secret is not set"
+          [[ -n "${DOCKERHUB_PROJECT_NAME:-}" ]] || fail "DOCKERHUB_PROJECT_NAME secret is not set"
+          [[ -n "${DOCKERHUB_TOKEN:-}" ]] || fail "DOCKERHUB_TOKEN secret is not set"
+          [[ "$DOCKER_USERNAME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || fail "DOCKER_USERNAME secret is invalid"
+          [[ "$DOCKERHUB_PROJECT_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || fail "DOCKERHUB_PROJECT_NAME secret is invalid"
+          [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Workflow run head SHA is invalid"
+
+          git fetch --no-tags origin main
+          checkout_sha="$(git rev-parse HEAD)"
+          main_sha="$(git rev-parse refs/remotes/origin/main)"
+          [[ "$COMMIT_SHA" == "$checkout_sha" ]] || fail "Checked-out main commit does not match the successful CI run"
+          [[ "$COMMIT_SHA" == "$main_sha" ]] || fail "Workflow run is stale; a newer main commit exists"
+
+          image="${DOCKER_USERNAME}/${DOCKERHUB_PROJECT_NAME}"
+          short_sha="${COMMIT_SHA:0:7}"
+          [[ ${#short_sha} -eq 7 ]] || fail "Short SHA could not be derived from the workflow run head SHA"
+
+          edge_count="$(git rev-list --count HEAD)"
+          [[ "$edge_count" =~ ^[1-9][0-9]*$ ]] || fail "Edge commit count is invalid"
+          [[ "$short_sha" =~ ^[0-9a-f]{7}$ ]] || fail "Edge short SHA is invalid"
+          date="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          version="edge.${edge_count}.${short_sha}"
+          {
+            echo "image=${image}"
+            echo "version=${version}"
+            echo "short=${short_sha}"
+            echo "commit=${COMMIT_SHA}"
+            echo "date=${date}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU (for multi-platform builds)
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Extract Docker labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ${{ steps.build_meta.outputs.image }}
+
+      - name: Build, push, and publish edge image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          tags: |
+            ${{ steps.build_meta.outputs.image }}:edge
+            ${{ steps.build_meta.outputs.image }}:sha-${{ steps.build_meta.outputs.short }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.build_meta.outputs.version }}
+            COMMIT=${{ steps.build_meta.outputs.commit }}
+            DATE=${{ steps.build_meta.outputs.date }}
+          push: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Log out of Docker Hub
+        run: docker logout
+
+      # The manifest is a one-line edge.txt in the website repository, not an
+      # artifact: it has to stay downloadable until the next edge build. It is
+      # published in the same serialized job as the image so the two cannot
+      # diverge when main advances during a build.
+      - name: Checkout website repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ENTERPILOT/gomodel.enterpilot.io
+          ssh-key: ${{ secrets.WEBSITE_PUSH_KEY }}
+          path: website
+
+      - name: Publish edge.txt
+        working-directory: website
+        env:
+          VERSION: ${{ steps.build_meta.outputs.version }}
+        run: |
+          ./scripts/publish-version.sh edge "$VERSION"
