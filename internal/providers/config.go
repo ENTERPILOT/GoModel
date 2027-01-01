@@ -55,6 +55,9 @@ type ProviderConfig struct {
 	ServiceAccountJSON       string
 	ServiceAccountJSONBase64 string
 	GCPScope                 string
+	// RefreshToken authenticates the OAuth refresh-token grant that replaces
+	// APIKey when that short-lived access token expires. Empty for static keys.
+	RefreshToken string
 	// VertexLabels are Vertex AI request labels the Gemini adapter adds to
 	// every generateContent call on the Vertex AI backend; nil sends none.
 	VertexLabels map[string]string
@@ -265,6 +268,12 @@ func filterProviders(raw map[string]config.RawProviderConfig, discovery map[stri
 			}
 			continue
 		}
+		if strings.EqualFold(providerType, "chatgpt") {
+			if set(p.APIKey) || set(p.RefreshToken) {
+				result[name] = p
+			}
+			continue
+		}
 		if known && spec.AllowAPIKeyless {
 			result[name] = p
 			continue
@@ -358,6 +367,7 @@ func buildProviderConfig(raw config.RawProviderConfig, global config.ResilienceC
 		ServiceAccountJSON:       raw.ServiceAccountJSON,
 		ServiceAccountJSONBase64: raw.ServiceAccountJSONBase64,
 		GCPScope:                 raw.GCPScope,
+		RefreshToken:             raw.RefreshToken,
 		VertexLabels:             raw.VertexLabels,
 		ProxyURL:                 strings.TrimSpace(raw.Proxy.URL),
 		APIKeyProxyURLs:          raw.Proxy.KeyURLs,

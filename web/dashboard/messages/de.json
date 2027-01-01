@@ -1815,6 +1815,8 @@
     }
   ],
   "providers_service_account": "Service-Account",
+  "providers_refresh_token": "Refresh-Token",
+  "providers_refresh_token_hint": "Gehört zum Access-Token; gespeicherte Werte sind maskiert; lasse die Sternchen unverändert, um den gespeicherten Wert zu behalten.",
   "providers_keyless": "ohne Schlüssel",
   "providers_auto_discovered": "automatisch erkannt",
   "providers_models_count": [

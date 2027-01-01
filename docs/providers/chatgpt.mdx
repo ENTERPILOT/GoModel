@@ -34,10 +34,24 @@ derives the ChatGPT account ID from the token itself, so nothing else is
 needed.
 
 <Warning>
-  The token expires roughly every 10 days. Re-export it (the Codex CLI
-  refreshes the file whenever it runs) or run `codex login` again when requests
-  start returning 401.
+  Without a refresh token, the access token expires roughly every 10 days.
+  Re-export it (the Codex CLI refreshes the file whenever it runs) or run
+  `codex login` again when requests start returning 401.
 </Warning>
+
+To refresh automatically, also add the refresh token:
+
+```bash
+CHATGPT_API_KEY=$(jq -r .tokens.access_token ~/.codex/auth.json)
+CHATGPT_REFRESH_TOKEN=$(jq -r .tokens.refresh_token ~/.codex/auth.json)
+```
+
+When the access token expires, GoModel exchanges the refresh token at
+`https://auth.openai.com/oauth/token` and retries once. Admin-managed
+credentials persist the rotated access and refresh tokens in the provider
+credential store. A refresh token configured in `config.yaml` or the
+environment rotates only inside the running gateway process. Once an access
+token exists, it wins; use the refresh token instead to bootstrap without one.
 
 ## Models
 

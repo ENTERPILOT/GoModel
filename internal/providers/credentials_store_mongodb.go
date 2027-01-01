@@ -26,6 +26,7 @@ type mongoCredentialDocument struct {
 	ServiceAccountJSON       string    `bson:"service_account_json,omitempty"`
 	ServiceAccountJSONBase64 string    `bson:"service_account_json_base64,omitempty"`
 	GCPScope                 string    `bson:"gcp_scope,omitempty"`
+	RefreshToken             string    `bson:"refresh_token,omitempty"`
 	ProxyURL                 string    `bson:"proxy_url,omitempty"`
 	APIKeyProxyURLs          []string  `bson:"api_key_proxy_urls,omitempty"`
 	Models                   []string  `bson:"models,omitempty"`
@@ -117,6 +118,7 @@ func (s *MongoDBCredentialStore) Upsert(ctx context.Context, cred ManagedProvide
 			"service_account_json":        cred.ServiceAccountJSON,
 			"service_account_json_base64": cred.ServiceAccountJSONBase64,
 			"gcp_scope":                   cred.GCPScope,
+			"refresh_token":               cred.RefreshToken,
 			"proxy_url":                   cred.ProxyURL,
 			"api_key_proxy_urls":          cred.APIKeyProxyURLs,
 			"models":                      cred.Models,
@@ -157,6 +159,7 @@ func (s *MongoDBCredentialStore) swapSecrets(ctx context.Context, current, next 
 		"api_keys":                    mongoListMatch(current.APIKeys),
 		"service_account_json":        mongoStringMatch(current.ServiceAccountJSON),
 		"service_account_json_base64": mongoStringMatch(current.ServiceAccountJSONBase64),
+		"refresh_token":               mongoStringMatch(current.RefreshToken),
 		"proxy_url":                   mongoStringMatch(current.ProxyURL),
 		"api_key_proxy_urls":          mongoListMatch(current.APIKeyProxyURLs),
 	}
@@ -164,6 +167,7 @@ func (s *MongoDBCredentialStore) swapSecrets(ctx context.Context, current, next 
 		"api_keys":                    next.APIKeys,
 		"service_account_json":        next.ServiceAccountJSON,
 		"service_account_json_base64": next.ServiceAccountJSONBase64,
+		"refresh_token":               next.RefreshToken,
 		"proxy_url":                   next.ProxyURL,
 		"api_key_proxy_urls":          next.APIKeyProxyURLs,
 	}}
@@ -211,6 +215,7 @@ func credentialFromMongo(doc mongoCredentialDocument) ManagedProviderCredential 
 		ServiceAccountJSON:       doc.ServiceAccountJSON,
 		ServiceAccountJSONBase64: doc.ServiceAccountJSONBase64,
 		GCPScope:                 doc.GCPScope,
+		RefreshToken:             doc.RefreshToken,
 		ProxyURL:                 doc.ProxyURL,
 		ModelsMode:               doc.ModelsMode,
 		SessionStickyKeys:        doc.SessionStickyKeys,

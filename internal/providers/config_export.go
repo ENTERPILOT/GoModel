@@ -201,6 +201,7 @@ func (m ManagedProviderCredential) ExportConfig() (config.RawProviderConfig, []s
 		}
 	}
 	for field, value := range map[string]string{
+		"refresh_token":               m.RefreshToken,
 		"service_account_json":        m.ServiceAccountJSON,
 		"service_account_json_base64": m.ServiceAccountJSONBase64,
 		"proxy_url":                   raw.Proxy.URL,

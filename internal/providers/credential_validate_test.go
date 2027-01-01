@@ -23,6 +23,7 @@ func TestValidateCredential_RequiredFields(t *testing.T) {
 	keyed := credentialSchema("keyed", DiscoveryConfig{})
 	endpoint := credentialSchema("endpoint", DiscoveryConfig{RequireBaseURL: true})
 	keyless := credentialSchema("keyless", DiscoveryConfig{AllowAPIKeyless: true})
+	chatgpt := credentialSchema("chatgpt", DiscoveryConfig{AllowAPIKeyless: true})
 
 	tests := []struct {
 		name   string
@@ -54,9 +55,20 @@ func TestValidateCredential_RequiredFields(t *testing.T) {
 			schema: keyless,
 		},
 		{
+			name:   "chatgpt needs an access or refresh token",
+			cred:   ManagedProviderCredential{Name: "p", Type: "chatgpt"},
+			schema: chatgpt,
+			field:  CredentialFieldRefreshToken,
+		},
+		{
 			name:   "keyed type with a key",
 			cred:   ManagedProviderCredential{Name: "p", Type: "keyed", APIKeys: []string{"sk-real"}},
 			schema: keyed,
+		},
+		{
+			name:   "chatgpt can authenticate with only a refresh token",
+			cred:   ManagedProviderCredential{Name: "p", Type: "chatgpt", RefreshToken: "refresh-token"},
+			schema: chatgpt,
 		},
 	}
 

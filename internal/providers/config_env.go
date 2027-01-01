@@ -129,6 +129,7 @@ const (
 	providerEnvFieldFederationRuleID
 	providerEnvFieldOrganizationID
 	providerEnvFieldWorkspaceID
+	providerEnvFieldRefreshToken
 )
 
 type providerEnvSource struct {
@@ -164,6 +165,7 @@ type providerEnvValues struct {
 	ServiceAccountJSON       string
 	ServiceAccountJSONBase64 string
 	GCPScope                 string
+	RefreshToken             string
 	ProxyURL                 string
 	InferenceObjective       string
 	Models                   []string
@@ -296,7 +298,7 @@ func (v providerEnvValues) hasAPIKey() bool {
 // hasCredential reports whether this env group authenticates the provider,
 // with an API key or workload identity.
 func (v providerEnvValues) hasCredential() bool {
-	return v.hasAPIKey() || v.WorkloadIdentity.Configured()
+	return v.hasAPIKey() || strings.TrimSpace(v.RefreshToken) != "" || v.WorkloadIdentity.Configured()
 }
 
 func (v providerEnvValues) empty() bool {
@@ -445,6 +447,8 @@ func (v *providerEnvValues) setField(field providerEnvField, index int, key, val
 		v.ServiceAccountJSONBase64 = value
 	case providerEnvFieldGCPScope:
 		v.GCPScope = value
+	case providerEnvFieldRefreshToken:
+		v.RefreshToken = value
 	case providerEnvFieldProxyURL:
 		if index == 0 {
 			v.ProxyURL = value
@@ -549,6 +553,7 @@ func parseProviderEnvKey(prefix, key string, spec DiscoveryConfig) (string, prov
 		{name: "AUTH_TYPE", field: providerEnvFieldAuthType},
 		{name: "API_MODE", field: providerEnvFieldAPIMode},
 		{name: "BACKEND", field: providerEnvFieldBackend},
+		{name: "REFRESH_TOKEN", field: providerEnvFieldRefreshToken},
 		{name: "API_KEY", field: providerEnvFieldAPIKey},
 		{name: "MODEL_FILTER_MAX_PRICE_PER_MTOK", field: providerEnvFieldModelFilterMaxPrice},
 		{name: "MODEL_FILTER_INCLUDE", field: providerEnvFieldModelFilterInclude},
@@ -754,6 +759,7 @@ func (v providerEnvValues) rawConfig(providerType string, spec DiscoveryConfig) 
 		ServiceAccountJSON:       v.ServiceAccountJSON,
 		ServiceAccountJSONBase64: v.ServiceAccountJSONBase64,
 		GCPScope:                 v.GCPScope,
+		RefreshToken:             v.RefreshToken,
 		Proxy:                    config.ProviderProxy{URL: v.ProxyURL},
 		InferenceObjective:       v.InferenceObjective,
 		FairnessFromUserPath:     v.FairnessFromUserPath,
@@ -819,6 +825,9 @@ func overlayProviderEnvValues(existing config.RawProviderConfig, values provider
 	}
 	if values.GCPScope != "" {
 		existing.GCPScope = values.GCPScope
+	}
+	if values.RefreshToken != "" {
+		existing.RefreshToken = values.RefreshToken
 	}
 	if values.ProxyURL != "" {
 		existing.Proxy.URL = values.ProxyURL
@@ -899,6 +908,7 @@ func (v providerEnvValues) withoutFieldsSetBy(existing config.RawProviderConfig)
 		{"service_account_json", providerEnvFieldServiceAccountJSON, &v.ServiceAccountJSON, existing.ServiceAccountJSON},
 		{"service_account_json_base64", providerEnvFieldServiceAccountJSONBase64, &v.ServiceAccountJSONBase64, existing.ServiceAccountJSONBase64},
 		{"gcp_scope", providerEnvFieldGCPScope, &v.GCPScope, existing.GCPScope},
+		{"refresh_token", providerEnvFieldRefreshToken, &v.RefreshToken, existing.RefreshToken},
 		{"proxy_url", providerEnvFieldProxyURL, &v.ProxyURL, existing.Proxy.URL},
 		{"inference_objective", providerEnvFieldInferenceObjective, &v.InferenceObjective, existing.InferenceObjective},
 		{"models_mode", providerEnvFieldModelsMode, &v.ModelsMode, string(existing.ModelsMode)},

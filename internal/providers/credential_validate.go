@@ -53,6 +53,11 @@ func validateCredential(cred ManagedProviderCredential, schema CredentialSchema)
 	if raw := cred.toRawProviderConfig(); isVertexProviderConfig(raw) {
 		return validateGoogleCredential(cred)
 	}
+	if strings.EqualFold(cred.Type, "chatgpt") {
+		if len(cred.APIKeys) == 0 && !HasResolvedProviderValue(cred.RefreshToken) {
+			return credentialFieldError(CredentialFieldRefreshToken, "an access token or refresh token is required for provider type %q", cred.Type)
+		}
+	}
 	if err := validateGoogleBackendIsExplicit(cred, schema); err != nil {
 		return err
 	}

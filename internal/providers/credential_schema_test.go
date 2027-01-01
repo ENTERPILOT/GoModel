@@ -121,3 +121,8 @@ func TestCredentialSchemas_UsesTheRegistrationsDeclaredForm(t *testing.T) {
 	authType, _ := schema.Field(CredentialFieldAuthType)
 	assert.Len(t, authType.Options, 2)
 }
+
+func TestCredentialFieldValue_RefreshToken(t *testing.T) {
+	cred := ManagedProviderCredential{RefreshToken: "refresh-token"}
+	assert.Equal(t, "refresh-token", credentialFieldValue(cred, CredentialFieldRefreshToken))
+}

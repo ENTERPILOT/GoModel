@@ -65,6 +65,7 @@ type upsertProviderCredentialRequest struct {
 	ServiceAccountJSON       string `json:"service_account_json,omitempty"`
 	ServiceAccountJSONBase64 string `json:"service_account_json_base64,omitempty"`
 	GCPScope                 string `json:"gcp_scope,omitempty"`
+	RefreshToken             string `json:"refresh_token,omitempty"`
 	// ProxyURL is the outbound proxy of the provider, or an array that gives
 	// API keys their own: entry i is the proxy of api_keys entry i, and an
 	// empty or missing entry leaves that key without one. A proxy may be sent
@@ -128,6 +129,7 @@ type providerCredentialViewResponse struct {
 	ServiceAccountJSON       string   `json:"service_account_json,omitempty"`
 	ServiceAccountJSONBase64 string   `json:"service_account_json_base64,omitempty"`
 	GCPScope                 string   `json:"gcp_scope,omitempty"`
+	RefreshToken             string   `json:"refresh_token,omitempty"`
 	// ProxyURL is the provider's outbound proxy, or an array with the proxy
 	// of each API key, entry i for api_keys entry i. Passwords are masked.
 	ProxyURL   config.ProviderProxy `json:"proxy_url,omitzero" swaggertype:"string"`
@@ -347,6 +349,13 @@ func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string
 	if isRedactedCredentialValue(req.ServiceAccountJSONBase64) {
 		kept = append(kept, serviceAccountJSONBase64)
 	}
+	refreshToken, err := mergeRedactedValue(providers.CredentialFieldRefreshToken, req.RefreshToken, currentField(current, func(c providers.ManagedProviderCredential) string { return c.RefreshToken }))
+	if err != nil {
+		return providers.ManagedProviderCredential{}, nil, err
+	}
+	if isRedactedCredentialValue(req.RefreshToken) {
+		kept = append(kept, refreshToken)
+	}
 	proxy, keptProxies, err := mergeRedactedProxy(req.ProxyURL, req.APIKeys, current)
 	if err != nil {
 		return providers.ManagedProviderCredential{}, nil, err
@@ -377,6 +386,7 @@ func (h *Handler) buildProviderCredentialUpsert(ctx context.Context, name string
 		ServiceAccountJSON:       serviceAccountJSON,
 		ServiceAccountJSONBase64: serviceAccountJSONBase64,
 		GCPScope:                 strings.TrimSpace(req.GCPScope),
+		RefreshToken:             refreshToken,
 		ProxyURL:                 proxy.URL,
 		APIKeyProxyURLs:          proxy.KeyURLs,
 		Models:                   req.Models,
@@ -594,6 +604,7 @@ func (h *Handler) providerCredentialView(cred providers.ManagedProviderCredentia
 		VertexLocation:     cred.VertexLocation,
 		ServiceAccountFile: cred.ServiceAccountFile,
 		GCPScope:           cred.GCPScope,
+		RefreshToken:       cred.RefreshToken,
 		ProxyURL:           redactProxy(cred),
 		Models:             cred.Models,
 		ModelsMode:         cred.ModelsMode,
@@ -602,6 +613,7 @@ func (h *Handler) providerCredentialView(cred providers.ManagedProviderCredentia
 		CreatedAt:          nonZeroTime(cred.CreatedAt),
 		UpdatedAt:          nonZeroTime(cred.UpdatedAt),
 	}
+	resp.RefreshToken = redactCredentialValue(cred.RefreshToken)
 	resp.ServiceAccountJSON = redactCredentialValue(cred.ServiceAccountJSON)
 	resp.ServiceAccountJSONBase64 = redactCredentialValue(cred.ServiceAccountJSONBase64)
 	return resp

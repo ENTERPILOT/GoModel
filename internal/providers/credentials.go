@@ -54,6 +54,9 @@ type ManagedProviderCredential struct {
 	ServiceAccountJSON       string
 	ServiceAccountJSONBase64 string
 	GCPScope                 string
+	// RefreshToken is the OAuth refresh token paired with APIKeys[0]. Empty
+	// for providers that authenticate with a static credential only.
+	RefreshToken string
 	// ProxyURL is this provider's outbound HTTP(S)/SOCKS5 proxy; empty means
 	// the gateway-wide default. It may carry credentials, so the admin API
 	// masks it on the way out.
@@ -98,6 +101,7 @@ func (m ManagedProviderCredential) toRawProviderConfig() config.RawProviderConfi
 		ServiceAccountJSON:       m.ServiceAccountJSON,
 		ServiceAccountJSONBase64: m.ServiceAccountJSONBase64,
 		GCPScope:                 m.GCPScope,
+		RefreshToken:             m.RefreshToken,
 		Proxy:                    config.ProviderProxy{URL: m.ProxyURL},
 		Models:                   rawProviderModelsFromIDs(m.Models),
 		ModelsMode:               config.ConfiguredProviderModelsMode(m.ModelsMode),
@@ -219,6 +223,7 @@ func NewCredentialsService(ctx context.Context, factory *ProviderFactory, regist
 		rows:         make(map[string]ManagedProviderCredential),
 		revisions:    make(map[string]uint64),
 	}
+	factory.SetCredentialTokenUpdater(s.updateCredentialTokens)
 	if err := s.Reload(ctx); err != nil {
 		return nil, err
 	}
@@ -507,6 +512,41 @@ func (s *CredentialsService) Upsert(ctx context.Context, cred ManagedProviderCre
 		}
 	}
 	return saveErr
+}
+
+// updateCredentialTokens persists OAuth tokens rotated by a running managed
+// provider and rebuilds it from the stored row. A missing row means the
+// provider was declared in config.yaml/env and stays process-local.
+func (s *CredentialsService) updateCredentialTokens(ctx context.Context, name, accessToken, refreshToken string) error {
+	if s == nil || strings.TrimSpace(name) == "" {
+		return fmt.Errorf("credential token update requires a provider name")
+	}
+	previous, err := s.store.Get(ctx, name)
+	if errors.Is(err, ErrCredentialNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(previous.Type, "chatgpt") {
+		return nil
+	}
+	cred := cloneCredential(*previous)
+	if len(cred.APIKeys) == 0 {
+		cred.APIKeys = []string{accessToken}
+	} else {
+		cred.APIKeys[0] = accessToken
+	}
+	cred.RefreshToken = refreshToken
+	err = s.apply(ctx, cred)
+	if errors.Is(err, encryption.ErrSealUnconfirmed) {
+		err = nil
+	}
+	if err != nil {
+		return err
+	}
+	s.notifyChanged(ctx)
+	return nil
 }
 
 // Delete removes one admin-managed provider credential and unregisters it

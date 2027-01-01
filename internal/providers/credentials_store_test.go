@@ -30,6 +30,7 @@ func TestCredentialStore_RoundTrip(t *testing.T) {
 			ServiceAccountJSON:       `{"type":"service_account"}`,
 			ServiceAccountJSONBase64: "eyJ0eXBlIjoic2VydmljZV9hY2NvdW50In0=",
 			GCPScope:                 "https://www.googleapis.com/auth/cloud-platform",
+			RefreshToken:             "refresh-token",
 			ProxyURL:                 "socks5://user:pass@proxy.internal:1080",
 			APIKeyProxyURLs:          []string{"", "socks5://user:pass@10.0.0.2:1080"},
 			Models:                   []string{"gemini-2.5-pro", "gemini-2.5-flash"},
@@ -44,6 +45,7 @@ func TestCredentialStore_RoundTrip(t *testing.T) {
 		require.Equal(t, []string{"sk-one", "sk-two"}, got.APIKeys)
 		require.Equal(t, cred.ServiceAccountJSON, got.ServiceAccountJSON)
 		require.Equal(t, cred.ServiceAccountJSONBase64, got.ServiceAccountJSONBase64)
+		require.Equal(t, cred.RefreshToken, got.RefreshToken)
 		require.NotNil(t, got.SessionStickyKeys)
 		require.False(t, *got.SessionStickyKeys)
 		require.NotNil(t, got.Billable)

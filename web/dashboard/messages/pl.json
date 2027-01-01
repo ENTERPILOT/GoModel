@@ -1821,6 +1821,8 @@
     }
   ],
   "providers_service_account": "Service Account",
+  "providers_refresh_token": "Refresh Token",
+  "providers_refresh_token_hint": "Powiązany z tokenem dostępu; zapisane wartości są zamaskowane; pozostaw gwiazdki bez zmian, aby zachować wartość.",
   "providers_keyless": "bez klucza",
   "providers_auto_discovered": "wykrywane automatycznie",
   "providers_models_count": [

@@ -496,6 +496,7 @@ func TestUpsertProviderCredential_RejectionsNameTheOffendingField(t *testing.T) 
 		{name: "missing type", body: `{"name":"x","api_keys":["sk-real"]}`, param: "type"},
 		{name: "unknown type", body: `{"name":"x","type":"not-a-real-type","api_keys":["sk-real"]}`, param: "type"},
 		{name: "redacted key with nothing to preserve", body: `{"name":"x","type":"openai","api_keys":["***********"]}`, param: "api_keys"},
+		{name: "redacted refresh token with nothing to preserve", body: `{"name":"x","type":"openai","api_keys":["sk-real"],"refresh_token":"***********"}`, param: "refresh_token"},
 	}
 
 	for _, tt := range tests {
