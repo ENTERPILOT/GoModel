@@ -46,14 +46,13 @@ func resolvePassthroughProvider(provider core.RoutableProvider, routeProvider st
 	return result
 }
 
-// passthroughAccessSelector derives an authorization selector from provider,
-// which supplies provider name/type canonicalization, and info, which carries
-// the passthrough route provider/model; it returns the selector and whether one
-// could be built. It may intentionally return a core.ModelSelector with an
-// empty Provider when resolvePassthroughProvider leaves ProviderName empty and
-// none of the ProviderNameResolver.GetProviderName candidates resolve to a
-// non-empty canonical name; downstream authorization/validation is expected to
-// handle empty Provider values.
+// passthroughAccessSelector derives an authorization selector from info,
+// which carries the passthrough route provider/model and the configured
+// instance the request dispatches to; it returns the selector and whether
+// one could be built. The selector stays bound to that dispatched instance:
+// canonicalizing the model through the registry can resolve a type-qualified
+// or bare model to a different configured instance, and a grant for that
+// instance must not authorize a submission sent under this one's credential.
 func passthroughAccessSelector(provider core.RoutableProvider, info *core.PassthroughRouteInfo) (core.ModelSelector, bool) {
 	if info == nil {
 		return core.ModelSelector{}, false
@@ -64,26 +63,9 @@ func passthroughAccessSelector(provider core.RoutableProvider, info *core.Passth
 		return core.ModelSelector{}, false
 	}
 
-	routeProvider := strings.TrimSpace(info.Provider)
-	resolvedProvider := resolvePassthroughProvider(provider, routeProvider)
-	providerName := strings.TrimSpace(resolvedProvider.ProviderName)
-
-	if named, ok := provider.(core.ProviderNameResolver); ok {
-		candidates := make([]string, 0, 3)
-		if routeProvider != "" {
-			candidates = append(candidates, routeProvider+"/"+model)
-		}
-		if resolvedProvider.ProviderType != "" && resolvedProvider.ProviderType != routeProvider {
-			candidates = append(candidates, resolvedProvider.ProviderType+"/"+model)
-		}
-		candidates = append(candidates, model)
-
-		for _, candidate := range candidates {
-			if canonical := strings.TrimSpace(named.GetProviderName(candidate)); canonical != "" {
-				providerName = canonical
-				break
-			}
-		}
+	providerName := strings.TrimSpace(info.ProviderName)
+	if providerName == "" {
+		providerName = strings.TrimSpace(resolvePassthroughProvider(provider, info.Provider).ProviderName)
 	}
 
 	return core.ModelSelector{

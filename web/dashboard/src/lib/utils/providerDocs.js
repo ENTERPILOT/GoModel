@@ -35,6 +35,7 @@ const PROVIDER_DOC_SLUGS = new Set([
   "gemini",
   "github-copilot",
   "hetzner",
+  "imagineart",
   "kimicode",
   "llamacpp",
   "llmd",

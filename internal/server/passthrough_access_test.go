@@ -220,3 +220,38 @@ func TestProviderPassthroughRoute_AuthorizesModelBesideProviderRoutingObject(t *
 		}
 	}
 }
+
+// A model grant for one configured instance must not authorize a native
+// submission dispatched to another instance of the same provider type, even
+// when the model is registered only under the granted instance.
+func TestPassthroughAccessSelectorBindsToDispatchedInstance(t *testing.T) {
+	provider := &mockProvider{
+		providerTypes: map[string]string{"imagineart_a/flux": "imagineart"},
+		providerNames: map[string]string{"imagineart_a/flux": "imagineart_a"},
+	}
+	selector, ok := passthroughAccessSelector(provider, &core.PassthroughRouteInfo{
+		Provider:     "imagineart",
+		ProviderName: "imagineart_b",
+		Model:        "flux",
+	})
+	require.True(t, ok)
+	assert.Equal(t, "imagineart_b", selector.Provider)
+	assert.Equal(t, "flux", selector.Model)
+}
+
+// An account-scoped endpoint, such as a job-status read, needs the whole
+// provider even when the caller adds a model field to the request: the hint
+// is not bound to the job in the path.
+func TestValidatePassthroughAccessRequiresProviderForAccountScopedEndpoint(t *testing.T) {
+	authorizer := &recordingModelAuthorizer{}
+	service := &passthroughService{modelAuthorizer: authorizer}
+	err := service.validatePassthroughAccess(t.Context(), &core.PassthroughRouteInfo{
+		Provider:               "imagineart",
+		ProviderName:           "imagineart_a",
+		Model:                  "flux",
+		RequiresProviderAccess: true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "imagineart_a", authorizer.lastProvider)
+	assert.Empty(t, authorizer.lastSelector.Model, "no model check runs for an account-scoped endpoint")
+}

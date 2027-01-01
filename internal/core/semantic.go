@@ -50,8 +50,14 @@ type PassthroughRouteInfo struct {
 	// one wins, and the gateway cannot know. Such a request is rejected rather
 	// than forwarded unchecked.
 	ModelAmbiguous bool
-	RequestLogPath string
-	Model          string
+	// RequiresProviderAccess reports that the endpoint acts on the whole
+	// provider account rather than on the model the body names, such as a
+	// job-status read addressed by id. A caller-supplied model hint is not
+	// bound to that resource, so it must not narrow authorization to a
+	// model grant: the caller needs the whole provider.
+	RequiresProviderAccess bool
+	RequestLogPath         string
+	Model                  string
 }
 
 type semanticCacheKey string

@@ -1,0 +1,78 @@
+---
+title: "ImagineArt"
+description: "ImagineArt-Bildgenerierungs-Requests über GoModel routen, Videogenerierung über die native Passthrough-Oberfläche."
+icon: "image"
+keywords: ["ImagineArt", "image generation", "video generation", "imagineart-2.0"]
+---
+
+[ImagineArt](https://www.imagine.art/api) generiert Bilder und Videos aus einem
+Text-Prompt. GoModel hat dafür einen eigenen Provider-Typ `imagineart`.
+
+Es ist ein reiner Bild-Provider. `/v1/images/generations` wird zu ihm
+geroutet; Chat, `/v1/responses` und `/v1/embeddings` liefern
+`invalid_request_error`, weil ImagineArt keine solchen Endpunkte hat.
+Videogenerierung hat in GoModel noch keinen OpenAI-kompatiblen Endpunkt und
+läuft daher über die native Oberfläche unten.
+
+## Konfiguration
+
+```bash
+IMAGINEART_API_KEY=...
+GOMODEL_MASTER_KEY=change-me
+```
+
+`IMAGINEART_BASE_URL` ist optional und hat den Standardwert
+`https://api.imagine.art/v1`.
+
+## Ein Bild generieren
+
+```bash
+curl -s http://localhost:8080/v1/images/generations \
+  -H "Authorization: Bearer ..." \
+  -H "Content-Type: application/json" \
+  -d '{"model": "imagineart/imagineart-2.0", "prompt": "A red convertible on a cliff road at golden hour", "size": "1792x1024"}'
+```
+
+ImagineArt-Generierungen sind asynchron: Der Provider sendet den Job ab und
+fragt ihn bis zum Abschluss ab, dann gibt er die signierte Ausgabe-URL im
+üblichen OpenAI-Envelope zurück. Ausgabe-URLs sind signiert und laufen ab,
+also sollte heruntergeladen werden, was behalten werden soll.
+
+- `size` wird in das nächstgelegene `aspect_ratio` übersetzt, das jedes
+  Bildmodell akzeptiert (`1792x1024` wird zu `16:9`). Auch ein
+  Verhältnis-String wie `"3:4"` funktioniert als `size`; Verhältnisse, die nur
+  manche Modelle akzeptieren, etwa `4:5`, werden in das nächstgelegene
+  gemeinsame Verhältnis übersetzt. Für ein modellspezifisches Verhältnis wird
+  `aspect_ratio` selbst gesendet.
+- Native Modelleingaben werden unverändert durchgereicht: `aspect_ratio`,
+  `style` (ImagineArt 1.5 und 1.5 Pro), `resolution` oder `image_urls`
+  (Edit-Modelle) als Zusatzfelder erreichen das Modell unverändert. Jedes
+  Modell deklariert seine eigenen Eingaben, die `GET /v1/models` upstream
+  auflistet.
+- `n` sendet eine Generierung pro angefordertem Bild.
+- `response_format` muss `url` sein (der Standard); ImagineArt gibt kein
+  Inline-Base64 zurück. `quality` wird nicht unterstützt.
+
+## Modelle
+
+`GET /v1/models` meldet den Live-Katalog von ImagineArt. Bildmodelle tragen
+den Modus `image_generation`; Videomodelle bleiben ohne Modus gelistet, weil
+sie stattdessen über Passthrough erreicht werden.
+
+## Native Endpunkte
+
+Die ImagineArt-Routen ohne OpenAI-Äquivalent sind über
+[Passthrough](/de/features/passthrough-api) unter `/p/imagineart/...`
+erreichbar, sobald ein Operator sie freischaltet:
+
+```bash
+ENABLED_PASSTHROUGH_PROVIDERS=openai,anthropic,...,imagineart
+```
+
+| Route | Was sie hinzufügt |
+| --- | --- |
+| `POST /p/imagineart/video/generate` | Einen Videogenerierungs-Job absenden |
+| `POST /p/imagineart/image/generate` | Einen Bild-Job absenden, ohne darauf zu warten |
+| `GET /p/imagineart/generations/{id}/status` | Einen Generierungs-Job abfragen |
+| `GET /p/imagineart/models` | Der native Modellkatalog mit Eingaben pro Modell |
+| `GET /p/imagineart/cost` | Native Preise pro Modell |

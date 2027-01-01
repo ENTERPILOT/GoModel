@@ -37,6 +37,7 @@ var knownUncovered = []string{
 	"chatgpt",
 	"cohere",
 	"elevenlabs",
+	"imagineart",
 	"jev",
 	"vertex",
 }

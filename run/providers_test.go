@@ -77,6 +77,13 @@ func TestDefaultProviderFactoryCredentialForms(t *testing.T) {
 			required:     []string{"api_keys"},
 		},
 		{
+			// Image-only provider (no chat); same plain API-key shape.
+			providerType: "imagineart",
+			defaultURL:   "https://api.imagine.art/v1",
+			fields:       []string{"api_keys", "base_url", "session_sticky_keys", "proxy_url", "models", "models_mode", "billable"},
+			required:     []string{"api_keys"},
+		},
+		{
 			// A deployment URL is the provider, so it is required, and Azure
 			// is the one type that takes an API version.
 			providerType: "azure",
@@ -195,7 +202,7 @@ var credentialPayloadFields = []string{
 func TestDefaultProviderFactoryRegistersAllProviderTypes(t *testing.T) {
 	expected := []string{
 		"aimlapi", "anthropic", "assetfeed", "atlara", "audiocpp", "azure", "bailian", "bedrock", "bedrock-mantle", "chatgpt", "chutes", "cohere", "commandcode", "coreweave", "cortecs", "deepinfra", "deepseek", "edenai", "elevenlabs", "entrim",
-		"fireworks", "fluence", "gemini", "github-copilot", "groq", "hetzner", "jev", "kilo", "kimicode", "kunavo", "llamacpp", "llmd", "meta", "minimax", "mistral", "nvidia-nim", "ollama", "openai", "opencode_go",
+		"fireworks", "fluence", "gemini", "github-copilot", "groq", "hetzner", "imagineart", "jev", "kilo", "kimicode", "kunavo", "llamacpp", "llmd", "meta", "minimax", "mistral", "nvidia-nim", "ollama", "openai", "opencode_go",
 		"openrouter", "oracle", "sglang", "sidehop", "together", "trustedrouter", "vertex", "vllm", "xai", "xiaomi", "zai",
 	}
 
