@@ -32,7 +32,7 @@ func patchChatMessage(original core.Message, m pluginapi.Message) (core.Message,
 	if err != nil {
 		return core.Message{}, err
 	}
-	if fields, err = patchChatReasoning(fields, m); err != nil {
+	if fields, err = patchChatReasoning(fields, m, chatRequestReasoning(original)); err != nil {
 		return core.Message{}, err
 	}
 	out.ExtraFields = fields
