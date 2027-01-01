@@ -58,6 +58,7 @@ type chatAssembledChoice struct {
 	images       []json.RawMessage
 	toolCalls    map[int]*core.ToolCall
 	toolOrder    []int
+	replaced     map[int][]core.ToolCall
 	finishReason string
 }
 
@@ -88,7 +89,7 @@ func AssembleChatResponse(events []Event) (*core.ChatResponse, error) {
 		for _, choice := range chunk.Choices {
 			state := choices[choice.Index]
 			if state == nil {
-				state = &chatAssembledChoice{index: choice.Index, toolCalls: make(map[int]*core.ToolCall)}
+				state = &chatAssembledChoice{index: choice.Index, toolCalls: make(map[int]*core.ToolCall), replaced: make(map[int][]core.ToolCall)}
 				choices[choice.Index] = state
 				order = append(order, choice.Index)
 			}
@@ -127,10 +128,19 @@ func AssembleChatResponse(events []Event) (*core.ChatResponse, error) {
 					index = *call.Index
 				}
 				tool := state.toolCalls[index]
+				// Some upstreams number every parallel call with the same
+				// index. A name with a different id is a new call.
+				reused := tool != nil && call.ID != "" && tool.ID != "" && call.ID != tool.ID &&
+					call.Function != nil && call.Function.Name != ""
+				if reused {
+					state.replaced[index] = append(state.replaced[index], *tool)
+				}
 				if tool == nil {
+					state.toolOrder = append(state.toolOrder, index)
+				}
+				if tool == nil || reused {
 					tool = &core.ToolCall{}
 					state.toolCalls[index] = tool
-					state.toolOrder = append(state.toolOrder, index)
 				}
 				if call.ID != "" {
 					tool.ID = call.ID
@@ -191,11 +201,12 @@ func (c *chatAssembledChoice) build() (core.Choice, error) {
 	}
 	sort.Ints(c.toolOrder)
 	for _, index := range c.toolOrder {
-		tool := *c.toolCalls[index]
-		if tool.Type == "" {
-			tool.Type = "function"
+		for _, tool := range append(c.replaced[index], *c.toolCalls[index]) {
+			if tool.Type == "" {
+				tool.Type = "function"
+			}
+			message.ToolCalls = append(message.ToolCalls, tool)
 		}
-		message.ToolCalls = append(message.ToolCalls, tool)
 	}
 	fields := map[string]json.RawMessage{}
 	if c.reasoningKey != "" {

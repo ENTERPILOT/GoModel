@@ -187,3 +187,28 @@ func TestStreamConverter_CloseIsIdempotent(t *testing.T) {
 	assert.Zero(t, n)
 	assert.Equal(t, io.EOF, err)
 }
+
+func TestStreamConverter_ReusedToolCallIndex(t *testing.T) {
+	events, err := convert(t, chatSSE(
+		`{"id":"chatcmpl-9","model":"m","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"{\"city\":"}}]}}]}`,
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"\"paris\"}"}}]}}]}`,
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_2","function":{"name":"get_time","arguments":"{\"tz\":\"CET\"}"}}]}}]}`,
+		`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+		`[DONE]`,
+	), ResponseOptions{})
+	require.NoError(t, err)
+
+	var calls []string
+	for _, event := range events {
+		var response GenerateContentResponse
+		require.NoError(t, json.Unmarshal([]byte(event), &response))
+		for _, candidate := range response.Candidates {
+			for _, part := range candidate.Content.Parts {
+				if call := part.FunctionCall; call != nil {
+					calls = append(calls, call.ID+" "+call.Name+" "+string(call.Args))
+				}
+			}
+		}
+	}
+	assert.Equal(t, []string{`call_1 get_weather {"city":"paris"}`, `call_2 get_time {"tz":"CET"}`}, calls)
+}

@@ -121,6 +121,7 @@ func NewStreamConverter(body io.ReadCloser, model string, inputTokensEstimate in
 		model:         model,
 		buffer:        streaming.NewStreamBuffer(1024),
 		toolBlock:     make(map[int]int),
+		toolID:        make(map[int]string),
 		inputEstimate: inputTokensEstimate,
 	}
 }
@@ -139,6 +140,7 @@ type streamConverter struct {
 	curIndex      int
 	nextIndex     int
 	toolBlock     map[int]int
+	toolID        map[int]string
 	activeTool    int
 	closedTools   map[int]bool
 	deferredTools map[int]*deferredToolCall
@@ -361,9 +363,15 @@ func (sc *streamConverter) handleToolCall(call chatToolCallDelta) {
 		return
 	}
 	index, seen := sc.toolBlock[call.Index]
-	if !seen {
+	// Some upstreams number every parallel call with the same index. A name
+	// with a different id is a new call, not a continuation.
+	reused := seen && call.ID != "" && call.Function.Name != "" &&
+		sc.toolID[call.Index] != "" && call.ID != sc.toolID[call.Index]
+	if !seen || reused {
 		sc.closeBlock()
 		sc.openToolBlock(call.Index, call.ID, call.Function.Name, call.ExtraContent)
+		sc.toolID[call.Index] = call.ID
+		delete(sc.closedTools, call.Index)
 		index = sc.curIndex
 	}
 	if call.Function.Arguments == "" {

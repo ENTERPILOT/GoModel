@@ -553,6 +553,30 @@ func TestStreamConverterUpstreamErrorAfterFinish(t *testing.T) {
 	assert.Contains(t, string(out), "The server had an error processing your request.")
 }
 
+func TestStreamConverterReusedToolCallIndex(t *testing.T) {
+	events := drainConverter(t, strings.Join([]string{
+		`data: {"id":"chatcmpl-9","model":"m","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"{\"city\":"}}]}}]}`,
+		`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"\"paris\"}"}}]}}]}`,
+		`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_2","function":{"name":"get_time","arguments":"{\"tz\":\"CET\"}"}}]}}]}`,
+		`data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+		`data: [DONE]`,
+		"",
+	}, "\n\n"))
+
+	var ids []any
+	args := map[any]string{}
+	for _, event := range events {
+		switch event["type"] {
+		case "content_block_start":
+			ids = append(ids, event["content_block"].(map[string]any)["id"])
+		case "content_block_delta":
+			args[event["index"]] += event["delta"].(map[string]any)["partial_json"].(string)
+		}
+	}
+	assert.Equal(t, []any{"call_1", "call_2"}, ids)
+	assert.Equal(t, map[any]string{float64(0): `{"city":"paris"}`, float64(1): `{"tz":"CET"}`}, args)
+}
+
 func TestStreamConverterRefusal(t *testing.T) {
 	t.Run("refusal deltas emit text and refusal stop_reason", func(t *testing.T) {
 		chatStream := strings.Join([]string{
