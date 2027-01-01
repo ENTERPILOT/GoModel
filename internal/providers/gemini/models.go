@@ -46,6 +46,10 @@ const maxModelListPages = 20
 
 func geminiModelSupportedMethods(modelID string, methods []string) (supportsGenerate, supportsEmbed, supportsImage bool) {
 	normalized := normalizeGeminiModelID(modelID)
+	if isGeminiDecisionModelID(normalized) {
+		// A decision model generates nothing, whatever methods it lists.
+		return false, false, false
+	}
 	if len(methods) == 0 {
 		isEmbedding := strings.HasPrefix(normalized, "text-embedding-") || strings.HasPrefix(normalized, "gemini-embedding-")
 		isGenerate := (strings.HasPrefix(normalized, "gemini-") && !isEmbedding) || strings.HasPrefix(normalized, "gemma-")
@@ -59,6 +63,23 @@ func geminiModelSupportedMethods(modelID string, methods []string) (supportsGene
 	return supportsGenerate, slices.Contains(methods, "embedContent"), supportsImage
 }
 
+// isGeminiVideoModel recognizes Google's video generation models: Veo, which
+// lists only predictLongRunning (generation is an asynchronous operation), and
+// Gemini Omni (gemini-omni-1.2-flash, ...), Veo's replacement on the Gemini
+// API. Omni lists generateContent, so it keeps its chat mode, but Google serves
+// its video generation through the Interactions API. They are tagged so the
+// Models page shows them under Video and the catalog can price them.
+func isGeminiVideoModel(modelID string, methods []string) bool {
+	normalized := normalizeGeminiModelID(modelID)
+	switch {
+	case strings.HasPrefix(normalized, "veo-"):
+		return len(methods) == 0 || slices.Contains(methods, "predictLongRunning")
+	case strings.HasPrefix(normalized, "gemini-omni-"):
+		return len(methods) == 0 || slices.Contains(methods, "generateContent")
+	}
+	return false
+}
+
 // isGeminiImageModelID recognizes generateContent models with image output
 // (gemini-2.5-flash-image, gemini-2.0-flash-preview-image-generation,
 // gemini-3-pro-image-preview, ...) by the -image marker Google uses in their
@@ -70,14 +91,37 @@ func isGeminiImageModelID(normalized string) bool {
 			strings.Contains(normalized, "nano-banana"))
 }
 
+// isGeminiDecisionModelID recognizes the models of Gemini's Decisions API
+// (gemini-decision-1), which answer typed questions with probabilities and
+// serve no generation method.
+func isGeminiDecisionModelID(normalized string) bool {
+	return strings.HasPrefix(normalized, "gemini-decision-")
+}
+
+// geminiDecisionMetadata describes a decision model. It has no generation
+// mode to claim, so like the jev provider's models it is a utility model
+// that only the decision endpoints route to. It reads images.
+func geminiDecisionMetadata(gm geminiModel) *core.ModelMetadata {
+	metadata := &core.ModelMetadata{
+		DisplayName:  strings.TrimSpace(gm.DisplayName),
+		Description:  strings.TrimSpace(gm.Description),
+		Categories:   []core.ModelCategory{core.CategoryUtility},
+		Capabilities: map[string]bool{"vision": true},
+	}
+	if gm.InputTokenLimit > 0 {
+		metadata.ContextWindow = new(gm.InputTokenLimit)
+	}
+	return metadata
+}
+
 // geminiDiscoveredMetadata stamps what the native listing says about a model:
 // modes/categories from supportedGenerationMethods (so embedding models are
 // classified even when the remote model registry has no entry), the display
 // name and description, the token limits, and thinking support. Registry
 // enrichment merges its entry underneath field by field, and operator config
 // on top, so a field the listing reports always wins over the catalog.
-func geminiDiscoveredMetadata(gm geminiModel, supportsGenerate, supportsEmbed, supportsImage bool) *core.ModelMetadata {
-	modes := make([]string, 0, 3)
+func geminiDiscoveredMetadata(gm geminiModel, supportsGenerate, supportsEmbed, supportsImage, supportsVideo bool) *core.ModelMetadata {
+	modes := make([]string, 0, 4)
 	if supportsGenerate {
 		modes = append(modes, "chat")
 	}
@@ -91,6 +135,9 @@ func geminiDiscoveredMetadata(gm geminiModel, supportsGenerate, supportsEmbed, s
 			// Imagen predict models generate from text alone.
 			modes = append(modes, "image_edit")
 		}
+	}
+	if supportsVideo {
+		modes = append(modes, "video_generation")
 	}
 	metadata := &core.ModelMetadata{
 		DisplayName: strings.TrimSpace(gm.DisplayName),
@@ -190,6 +237,7 @@ func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error)
 			modelID := displayModelIDFromGemini(gm.Name, p.backend)
 
 			supportsGenerate, supportsEmbed, supportsImage := geminiModelSupportedMethods(modelID, gm.SupportedMethods)
+			supportsVideo := isGeminiVideoModel(modelID, gm.SupportedMethods)
 
 			// Live Translate models list only the Live API method and are
 			// served as realtime translation sessions, on the AI Studio backend
@@ -198,13 +246,22 @@ func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error)
 			supportsLiveTranslate := p.backend != geminiBackendVertex && isLiveTranslateModel(modelID) &&
 				slices.Contains(gm.SupportedMethods, "bidiGenerateContent")
 
-			if (supportsGenerate || supportsEmbed || supportsImage || supportsLiveTranslate) && isGeminiExposedModel(modelID) {
+			// Decision models answer the Decisions API, which only the Gemini
+			// API serves.
+			if isGeminiDecisionModelID(normalizeGeminiModelID(modelID)) {
+				if p.backend != geminiBackendVertex {
+					models = append(models, core.Model{ID: modelID, Object: "model", OwnedBy: "google", Created: now, Metadata: geminiDecisionMetadata(gm)})
+				}
+				continue
+			}
+
+			if (supportsGenerate || supportsEmbed || supportsImage || supportsVideo || supportsLiveTranslate) && isGeminiExposedModel(modelID) {
 				models = append(models, core.Model{
 					ID:       modelID,
 					Object:   "model",
 					OwnedBy:  "google",
 					Created:  now,
-					Metadata: geminiDiscoveredMetadata(gm, supportsGenerate, supportsEmbed, supportsImage),
+					Metadata: geminiDiscoveredMetadata(gm, supportsGenerate, supportsEmbed, supportsImage, supportsVideo),
 				})
 			}
 		}
@@ -225,12 +282,14 @@ func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error)
 			if !isOpenAICompatModel {
 				continue
 			}
-			models = append(models, core.Model{
-				ID:      modelID,
-				Object:  "model",
-				OwnedBy: "google",
-				Created: now,
-			})
+			model := core.Model{ID: modelID, Object: "model", OwnedBy: "google", Created: now}
+			if isGeminiDecisionModelID(normalizeGeminiModelID(modelID)) {
+				if p.backend == geminiBackendVertex {
+					continue
+				}
+				model.Metadata = geminiDecisionMetadata(geminiModel{})
+			}
+			models = append(models, model)
 		}
 		return &core.ModelsResponse{
 			Object: "list",

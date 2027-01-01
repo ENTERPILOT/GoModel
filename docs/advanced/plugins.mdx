@@ -208,8 +208,8 @@ was handled the previous time (the built-in `string_replace` does this, so
 a rule like `a => aa` is applied once, not on its own output). A match that
 touches the end of the window may still grow with the next delta, so a plugin
 can leave it unedited: the tail shows it again next time. `StreamEvent.Final`
-marks the last event of a window (the stream ended or a delta of another kind
-flushed it), after which nothing is withheld, so an edit put off that way is
+marks the last event of a window (the choice finished, a delta of another kind
+flushed it, or the stream ended), after which nothing is withheld, so an edit put off that way is
 due then. `string_replace` does this for matches that fit in its lookbehind,
 so an open-ended pattern covers the whole key. A chat chunk
 that carries text together with `finish_reason` or `usage` is re-segmented
@@ -220,8 +220,9 @@ with empty text when the plugin removed that text.
 as a classifier or a named-entity detector calling a sidecar, cannot afford a
 call per token. `MinChunkChars` makes GoModel collect the text deltas of a
 choice until at least that many new characters are pending and present them
-as one text event; a non-text event and the end of the stream flush a shorter
-run. It composes with lookbehind: the withheld tail leads the window and
+as one text event; finishing the choice, a delta of another kind for that
+choice, and the end of the stream flush a shorter run, while events without
+text pass through without flushing. It composes with lookbehind: the withheld tail leads the window and
 `Overlap` still counts it, so the same edit contract applies. The client
 waits for up to `MinChunkChars` characters at a time, and the largest value
 among the transform instances of a stream applies to all of them, capped at

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"strings"
@@ -321,9 +322,9 @@ func cohereToolChoice(value any) (choice, selectedName string, disableTools bool
 }
 
 func copyChatExtraFields(out *chatRequest, fields core.UnknownJSONFields) error {
-	out.StopSequences = stopSequences(fields.Lookup("stop"))
+	out.StopSequences = stopSequences(out.Model, fields.Lookup("stop"))
 	if len(out.StopSequences) == 0 {
-		out.StopSequences = fields.Lookup("stop_sequences")
+		out.StopSequences = stopSequences(out.Model, fields.Lookup("stop_sequences"))
 	}
 	out.Seed = fields.Lookup("seed")
 	out.FrequencyPenalty = fields.Lookup("frequency_penalty")
@@ -385,14 +386,37 @@ func cohereResponseFormat(raw json.RawMessage) (json.RawMessage, error) {
 	return converted, nil
 }
 
-func stopSequences(raw json.RawMessage) json.RawMessage {
-	if len(raw) == 0 {
+// maxStopSequences is the longest stop_sequences list Cohere's /v2/chat API
+// accepts; a sixth entry returns HTTP 400, so longer client lists are truncated
+// rather than failed upstream.
+const maxStopSequences = 5
+
+func stopSequences(model string, raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 || core.IsJSONNull(bytes.TrimSpace(raw)) {
 		return nil
 	}
+	// An empty stop is no stop: omitting it lets stop_sequences apply.
 	var single string
 	if json.Unmarshal(raw, &single) == nil {
+		if single == "" {
+			return nil
+		}
 		encoded, _ := json.Marshal([]string{single})
 		return encoded
+	}
+	var many []json.RawMessage
+	if json.Unmarshal(raw, &many) != nil {
+		return raw
+	}
+	if len(many) == 0 {
+		return nil
+	}
+	if len(many) > maxStopSequences {
+		slog.Warn("truncated stop sequences to the provider limit",
+			"model", model, "limit", maxStopSequences, "requested", len(many))
+		if encoded, err := json.Marshal(many[:maxStopSequences]); err == nil {
+			return encoded
+		}
 	}
 	return raw
 }

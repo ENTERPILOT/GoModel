@@ -36,6 +36,20 @@ test("every preset is a valid HTTPS server with known connection methods", () =>
   }
 });
 
+test("claude-mem preset uses hosted Streamable HTTP OAuth DCR", () => {
+  const preset = mcpPresetById("claude-mem");
+  assert.ok(preset);
+  assert.equal(preset.url, "https://cmem.ai/api/mcp");
+  assert.deepEqual(preset.auth, [MCP_AUTH_OAUTH]);
+  assert.equal(preset.oauthClient, undefined);
+  const form = { ...defaultMcpServerForm(), name: preset.name, slug: preset.id, url: preset.url };
+  const built = buildMcpServerPayload(form, "create", []);
+  assert.equal(built.error, undefined);
+  assert.equal(built.payload.slug, "claude-mem");
+  assert.equal(built.payload.url, "https://cmem.ai/api/mcp");
+  assert.equal(built.payload.transport, "http");
+});
+
 test("a preset's URL and slug make a form the server payload accepts", () => {
   const preset = mcpPresetById("linear");
   const form = { ...defaultMcpServerForm(), name: preset.name, slug: preset.id, url: preset.url };
@@ -91,6 +105,8 @@ test("mcpPresetForURL matches a saved server's URL, ignoring a trailing slash", 
   assert.equal(mcpPresetForURL("https://api.githubcopilot.com/mcp")?.id, "github");
   assert.equal(mcpPresetForURL(" https://mcp.notion.com/mcp ")?.id, "notion");
   assert.equal(mcpPresetForURL("https://mcp.notion.com/mcp/")?.id, "notion");
+  assert.equal(mcpPresetForURL("https://cmem.ai/api/mcp")?.id, "claude-mem");
+  assert.equal(mcpPresetForURL("https://cmem.ai/api/mcp/")?.id, "claude-mem");
   assert.equal(mcpPresetForURL("https://example.com/mcp"), null);
   assert.equal(mcpPresetForURL("/"), null);
   assert.equal(mcpPresetForURL(undefined), null);

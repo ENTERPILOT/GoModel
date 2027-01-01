@@ -252,7 +252,7 @@ there; Imagen remains available on [Vertex AI](/providers/vertex).
   10) is served as `n` parallel `generateContent` calls whose results are
   merged — each call is billed by Google. For Imagen, `n` maps to
   `sampleCount`; `size` maps to the closest supported
-  aspect ratio (`1024x1024` → `1:1`, `1536x1024` → `3:2`, ...), and a raw
+  aspect ratio (`1024x1024` → `1:1`, `1536x1024` → `3:2`, or `4:3` for Imagen, ...), and a raw
   ratio such as `"16:9"` passes through. Unknown JSON fields are forwarded
   verbatim, so native parameters (`personGeneration`, `sampleImageSize`,
   `imageConfig`, ...) work unchanged.

@@ -55,7 +55,7 @@ func (e *InternalDecisionsExecutor) Decide(ctx context.Context, body []byte) (an
 	s := e.service
 	router, ok := s.provider.(core.RoutableDecisions)
 	if !ok || len(router.DecisionsProviderTypes()) == 0 {
-		return nil, core.NewNotFoundError("decisions are available only when an openai, jev, openrouter, or azure provider is configured")
+		return nil, core.NewNotFoundError("decisions are available only when an openai, jev, openrouter, azure, or gemini provider is configured")
 	}
 	var req core.DecisionRequest
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -133,20 +133,15 @@ func (e *InternalDecisionsExecutor) Decide(ctx context.Context, body []byte) (an
 	return answer, nil
 }
 
-// resolve resolves the requested model as POST /v1/decisions does: a jev
-// model the catalog does not list (a pinned version) goes to its jev
-// provider, and the caller must be allowed to use the model.
+// resolve resolves the requested model as POST /v1/decisions does: an unlisted
+// model accepted by a provider's inventory policy goes to that provider, and
+// the caller must be allowed to use the model.
 func (e *InternalDecisionsExecutor) resolve(ctx context.Context, requested core.RequestedModelSelector) (*core.RequestModelResolution, error) {
 	s := e.service
-	if resolution, ok := s.directOrUnlistedJevResolution(ctx, requested); ok {
-		if s.modelAuthorizer != nil {
-			if err := s.modelAuthorizer.ValidateModelAccess(ctx, resolution.Requested, resolution.ResolvedSelector); err != nil {
-				return nil, err
-			}
-		}
-		return resolution, nil
-	}
-	return resolveRequestModelWithAuthorizer(ctx, s.provider, s.modelResolver, s.modelAuthorizer, requested)
+	return gateway.ResolveRequestModelWithOptions(
+		ctx, s.provider, s.modelResolver, s.modelAuthorizer, requested,
+		gateway.ResolveRequestModelOptions{AllowUnlisted: true},
+	)
 }
 
 // execute sends the body to the resolved target and its eligible failovers,

@@ -173,6 +173,8 @@ func TestNormalizeBasePath(t *testing.T) {
 		{name: "adds leading slash", input: "g", expected: "/g"},
 		{name: "trims trailing slash", input: "/g/", expected: "/g"},
 		{name: "cleans duplicate separators", input: "//g//api/", expected: "/g/api"},
+		{name: "drops leading backslashes", input: "/\\evil.com", expected: "/evil.com"},
+		{name: "only slashes resolve to root", input: " /// ", expected: "/"},
 	}
 
 	for _, tt := range tests {
@@ -195,6 +197,10 @@ func TestJoinBasePath(t *testing.T) {
 		{name: "prefixes normalized base path", basePath: "g/", urlPath: "/admin", expected: "/g/admin"},
 		{name: "empty app path resolves to base path", basePath: "/g", urlPath: "", expected: "/g"},
 		{name: "root app path resolves to base path", basePath: "/g", urlPath: "/", expected: "/g"},
+		{name: "root with empty app path stays root", basePath: "/", urlPath: "", expected: "/"},
+		{name: "keeps trailing slash", basePath: "/g", urlPath: "/debug/pprof/", expected: "/g/debug/pprof/"},
+		{name: "collapses protocol-relative prefix", basePath: "/", urlPath: "//evil.com", expected: "/evil.com"},
+		{name: "collapses backslash prefix", basePath: "/", urlPath: "/\\evil.com", expected: "/evil.com"},
 	}
 
 	for _, tt := range tests {

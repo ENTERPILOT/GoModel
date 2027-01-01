@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -457,16 +458,12 @@ func suppliedToolCallIDs(parts []geminiPart) map[string]struct{} {
 	return supplied
 }
 
+// isFunctionResponseContent reports whether content holds tool results, which
+// may sit next to the images those tools returned.
 func isFunctionResponseContent(content geminiContent) bool {
-	if content.Role != "user" || len(content.Parts) == 0 {
-		return false
-	}
-	for _, part := range content.Parts {
-		if part.FunctionResponse == nil {
-			return false
-		}
-	}
-	return true
+	return content.Role == "user" && slices.ContainsFunc(content.Parts, func(part geminiPart) bool {
+		return part.FunctionResponse != nil
+	})
 }
 
 func geminiPartsFromToolMessage(msg core.Message, functionName string) ([]geminiPart, error) {
@@ -477,13 +474,26 @@ func geminiPartsFromToolMessage(msg core.Message, functionName string) ([]gemini
 	if err != nil {
 		return nil, err
 	}
-	return []geminiPart{{
+	out := []geminiPart{{
 		FunctionResponse: &geminiFunctionResponse{
 			ID:       msg.ToolCallID,
 			Name:     functionName,
 			Response: response,
 		},
-	}}, nil
+	}}
+
+	// A function response carries only JSON, so media and inline files follow it
+	// as parts of the same turn; unsupported file references fail via
+	// geminiPartsFromContentParts rather than being silently dropped.
+	parts, _ := core.NormalizeContentParts(msg.Content)
+	nonText := slices.DeleteFunc(slices.Clone(parts), func(part core.ContentPart) bool {
+		return part.Type == "text" || part.Type == "input_text"
+	})
+	mediaParts, err := geminiPartsFromContentParts(nonText)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, mediaParts...), nil
 }
 
 func geminiToolResponsePayload(content string) (json.RawMessage, error) {
@@ -1570,11 +1580,13 @@ func displayModelIDFromGemini(model, backend string) string {
 // isGeminiExposedModel normalizes provider model names and exposes only the
 // model families reachable through the Gemini generateContent and
 // OpenAI-compatible endpoints, including the Gemma open models Google serves
-// there. Families such as imagen-* use different upstream endpoints.
+// there. Families such as imagen-* use different upstream endpoints; veo-*
+// video models are listed for their catalog metadata and pricing.
 func isGeminiExposedModel(modelID string) bool {
 	modelID = normalizeGeminiModelID(modelID)
 	return strings.HasPrefix(modelID, "gemini-") || strings.HasPrefix(modelID, "gemma-") ||
-		strings.HasPrefix(modelID, "text-embedding-") || strings.HasPrefix(modelID, "imagen-")
+		strings.HasPrefix(modelID, "text-embedding-") || strings.HasPrefix(modelID, "imagen-") ||
+		strings.HasPrefix(modelID, "veo-")
 }
 
 func nativeProviderError(providerName, message string, err error) *core.GatewayError {

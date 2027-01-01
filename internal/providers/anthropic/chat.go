@@ -27,6 +27,12 @@ func convertFromAnthropicResponse(resp *anthropicResponse) *core.ChatResponse {
 		CompletionTokens: resp.Usage.OutputTokens,
 		TotalTokens:      resp.Usage.InputTokens + resp.Usage.OutputTokens,
 	}
+	if resp.Usage.CacheReadInputTokens > 0 {
+		usage.PromptTokensDetails = &core.PromptTokensDetails{CachedTokens: resp.Usage.CacheReadInputTokens}
+	}
+	if resp.Usage.OutputTokensDetails.ThinkingTokens > 0 {
+		usage.CompletionTokensDetails = &core.CompletionTokensDetails{ReasoningTokens: resp.Usage.OutputTokensDetails.ThinkingTokens}
+	}
 
 	rawUsage := buildAnthropicRawUsage(resp.Usage)
 	if len(rawUsage) > 0 {

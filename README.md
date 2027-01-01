@@ -110,7 +110,7 @@ GoModel accepts requests in three compatible formats:
 
 - OpenAI-compatible at `/v1`
 - Anthropic-compatible at `/v1/messages`
-- Gemini-compatible at `/v1beta/models/{model}:generateContent` (beta)
+- Gemini-compatible at `/v1beta/models/{model}:generateContent` (beta) and `/v1beta/decisions`
 
 The official SDKs therefore work unchanged. Configure their base URLs as follows:
 
@@ -132,9 +132,14 @@ The official SDKs therefore work unchanged. Configure their base URLs as follows
 - Together AI
 - Meta (Muse Spark)
 - OpenRouter
+- Kunavo
+- Sidehop
 - TrustedRouter
 - AI/ML API
 - Atlara
+- Fluence
+- Entrim
+- Cortecs
 - Chutes
 - CoreWeave
 - AssetFeed
@@ -146,6 +151,7 @@ The official SDKs therefore work unchanged. Configure their base URLs as follows
 - Mistral AI
 - Xiaomi MiMo
 - OpenCode Go
+- CommandCode
 - Azure OpenAI
 - Oracle
 - Ollama
@@ -156,7 +162,7 @@ The official SDKs therefore work unchanged. Configure their base URLs as follows
 - ChatGPT (the Codex backend) and Claude
 - GitHub Copilot
 - ElevenLabs (text-to-speech, speech-to-text, and realtime transcription)
-- Jev (TypeSafe System One decision API) and self-hosted Kev, also behind OpenAI's Decisions API
+- Jev (TypeSafe System One decision API) and self-hosted Kev, also behind OpenAI's and Gemini's Decisions APIs
 - All OpenAI-compatible providers
 
 See the [Providers Overview](https://gomodel.enterpilot.io/docs/providers/overview?utm_source=readme) for the full

@@ -689,6 +689,18 @@ func (r *ModelRegistry) IsInitialized() bool {
 	return r.initialized
 }
 
+// HasLoadedInventory reports whether at least one network fetch or cache
+// restore has populated the registry, even when model_filter leaves zero
+// listed models in the routable catalog.
+func (r *ModelRegistry) HasLoadedInventory() bool {
+	if r.IsInitialized() {
+		return true
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.discoveredByProvider) > 0 || len(r.models) > 0
+}
+
 // StartBackgroundRefresh starts a goroutine that periodically refreshes the model registry.
 // If modelListURL is non-empty, the model list is also re-fetched on each tick.
 // A positive recheckInterval additionally re-probes only the providers whose

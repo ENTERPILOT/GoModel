@@ -437,6 +437,19 @@ export function conversationRequestStepBody(entry, step) {
         : original;
 }
 
+// conversationRequestStepBodyMissing reports that the selected step rewrote
+// the request but its body was not stored (revision bodies off, or over the
+// capture limit), so the preview shows the original request instead. False
+// until the record's detail is loaded or its fetch failed: revisions arrive
+// without bodies first.
+export function conversationRequestStepBodyMissing(entry, step, detailFailed) {
+    if (!entry || !(entry._detail_loaded || detailFailed)) return false;
+    const wanted = String(step || REQUEST_STEP_FINAL);
+    const selected = conversationRequestSteps(entry).find((candidate) =>
+        candidate.id === wanted || conversationRequestStepID(candidate) === wanted);
+    return !!selected && selected.seq > 0 && !selected.hasBody;
+}
+
 function cloneJSON(value) {
     if (!value || typeof value !== 'object') return null;
     try {
@@ -1442,6 +1455,12 @@ export function buildConversationView(entries, anchorID, options) {
     const acceptedConversationIDs = new Set();
     let historySignatures = [];
     let anchorLineage = null;
+    // How many leading messages are the anchor's request rendered at a
+    // rewrite step; 0 when it renders the original request.
+    let anchorPreviewLength = 0;
+    // How many messages the anchor's original request holds: a later
+    // snapshot that repeats that request starts with the same ones.
+    let anchorOriginalLength = 0;
     let idx = 0;
     const anchorIndex = sorted.findIndex((entry) => entry.id === anchorID);
 
@@ -1450,11 +1469,21 @@ export function buildConversationView(entries, anchorID, options) {
         const isAfterAnchor = anchorIndex >= 0 && entryIndex > anchorIndex;
         const ts = entry.timestamp;
         const originalRequestBody = entry.data && entry.data.request_body ? entry.data.request_body : null;
+        const lineage = fullSnapshotLineage(originalRequestBody);
+        const isFullSnapshot = lineage !== null;
+        const retainsAnchor = isAfterAnchor && isFullSnapshot &&
+            !!anchorLineage && anchorLineage.length > 0 &&
+            anchorLineage.every((value, i) => lineageKey(lineage[i]) === value);
         // The previewed (anchor) entry renders its request at the selected
         // rewrite step — by default the final shape sent to the provider.
         // Branch/lineage bookkeeping below intentionally stays on the
         // original body so the step preview can never change which entries
         // belong to the rendered branch.
+        //
+        // A later snapshot that still starts with the anchor's request
+        // contributes only the turns it adds. Rendering it whole would put
+        // the anchor's original request back in place of the selected step.
+        const extendsAnchorPreview = retainsAnchor && anchorPreviewLength > 0;
         const requestBody = isAnchor && anchorRequestStep !== ''
             ? conversationRequestStepBody(entry, anchorRequestStep) || originalRequestBody
             : originalRequestBody;
@@ -1488,11 +1517,10 @@ export function buildConversationView(entries, anchorID, options) {
         //
         // Responses requests using previous_response_id/conversation may carry
         // only a delta, so those continue to extend the rendered transcript.
-        const requestMessages = request.drafts.map((draft) =>
+        const skipped = extendsAnchorPreview ? anchorOriginalLength : 0;
+        const requestMessages = request.drafts.slice(skipped).map((draft) =>
             message(draft.role, draft.text, draft.options));
-        const requestSignatures = request.signatures;
-        const lineage = fullSnapshotLineage(originalRequestBody);
-        const isFullSnapshot = lineage !== null;
+        const requestSignatures = request.signatures.slice(skipped);
         const parentID = interactionParentID(entry);
         const linkedParent = !!parentID && branchEntryIDSet.has(parentID);
         const previousResponseID = String(originalRequestBody && originalRequestBody.previous_response_id || '').trim();
@@ -1502,8 +1530,6 @@ export function buildConversationView(entries, anchorID, options) {
             (!!conversationID && acceptedConversationIDs.has(conversationID));
 
         if (isAfterAnchor) {
-            const retainsAnchor = isFullSnapshot && anchorLineage && anchorLineage.length > 0 &&
-                anchorLineage.every((value, i) => lineageKey(lineage[i]) === value);
             if ((isFullSnapshot && !retainsAnchor && !linkedParent) ||
                 (!isFullSnapshot && !linkedDelta)) return;
         }
@@ -1521,25 +1547,36 @@ export function buildConversationView(entries, anchorID, options) {
             if (isAnchor || isAfterAnchor) branchEntryIDSet.add(entryID);
         }
         if (conversationID) acceptedConversationIDs.add(conversationID);
+        // A snapshot replaces the transcript, or only what follows the
+        // anchor's previewed request when it extends that preview.
+        const kept = extendsAnchorPreview ? anchorPreviewLength : 0;
         let commonPrefix = 0;
         while (commonPrefix < requestSignatures.length &&
-            commonPrefix < historySignatures.length &&
-            sameSignature(requestSignatures[commonPrefix], historySignatures[commonPrefix])) {
+            kept + commonPrefix < historySignatures.length &&
+            sameSignature(requestSignatures[commonPrefix], historySignatures[kept + commonPrefix])) {
             commonPrefix++;
         }
         if (isFullSnapshot) {
             for (let i = 0; i < commonPrefix; i++) {
+                const previous = messages[kept + i];
                 requestMessages[i] = {
                     ...requestMessages[i],
-                    uid: messages[i].uid,
-                    entryID: messages[i].entryID,
-                    timestamp: messages[i].timestamp,
-                    isAnchor: messages[i].isAnchor,
-                    isAfterAnchor: messages[i].isAfterAnchor,
+                    uid: previous.uid,
+                    entryID: previous.entryID,
+                    timestamp: previous.timestamp,
+                    isAnchor: previous.isAnchor,
+                    isAfterAnchor: previous.isAfterAnchor,
                 };
             }
-            messages.splice(0, messages.length, ...requestMessages);
-            historySignatures = [...requestSignatures];
+            messages.splice(kept, messages.length - kept, ...requestMessages);
+            historySignatures = [...historySignatures.slice(0, kept), ...requestSignatures];
+            if (kept === 0) {
+                const previewsStep = isAnchor && requestBody !== originalRequestBody;
+                anchorPreviewLength = previewsStep ? requestMessages.length : 0;
+                anchorOriginalLength = previewsStep
+                    ? requestDrafts(originalRequestBody, callIdMap).drafts.length
+                    : 0;
+            }
         } else {
             let overlap = Math.min(historySignatures.length, requestSignatures.length);
             while (overlap > 0) {

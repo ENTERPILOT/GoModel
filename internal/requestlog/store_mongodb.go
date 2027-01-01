@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"sync"
 	"time"
 
@@ -174,24 +173,6 @@ func NewMongoDBStore(database *mongo.Database, retentionDays int) (*MongoDBStore
 		},
 	}
 
-	// Add timestamp index - use TTL index if retention is configured,
-	// otherwise use a regular descending index for query performance.
-	// MongoDB doesn't allow multiple indexes on the same field when one is TTL.
-	if retentionDays > 0 {
-		// expireAfterSeconds is an int32; clamp so a very long retention cannot
-		// overflow into a negative TTL.
-		const secondsPerDay = 24 * 60 * 60
-		ttlSeconds := int32(min(retentionDays, math.MaxInt32/secondsPerDay) * secondsPerDay)
-		indexes = append(indexes, mongo.IndexModel{
-			Keys:    bson.D{{Key: "timestamp", Value: -1}},
-			Options: options.Index().SetExpireAfterSeconds(ttlSeconds),
-		})
-	} else {
-		indexes = append(indexes, mongo.IndexModel{
-			Keys: bson.D{{Key: "timestamp", Value: -1}},
-		})
-	}
-
 	// Best-effort: retire the index on the pre-v0.1.17 execution_plan_version_id
 	// field, which the workflow rename left behind on older collections. Most
 	// collections never had it, so "not found" is the expected outcome.
@@ -203,6 +184,13 @@ func NewMongoDBStore(database *mongo.Database, retentionDays int) (*MongoDBStore
 	if err != nil {
 		// Log warning but don't fail - indexes may already exist
 		slog.Warn("failed to create some MongoDB indexes", "error", err)
+	}
+
+	// Reconcile the timestamp index separately so changing retention_days
+	// updates expireAfterSeconds (or switches TTL on/off) without blocking
+	// creation of the other indexes above.
+	if err := storage.EnsureMongoTimestampIndex(ctx, collection, retentionDays); err != nil {
+		slog.Warn("failed to reconcile MongoDB retention index for request logs", "error", err)
 	}
 
 	store := &MongoDBStore{

@@ -14,7 +14,6 @@ import (
 const (
 	AttemptKindPrimary  = "primary"
 	AttemptKindFailover = "failover"
-	AttemptKindRetry    = "retry"
 )
 
 type attemptRecorderKey struct{}
@@ -147,8 +146,6 @@ func normalizeProviderAttemptKind(kind string) string {
 		return AttemptKindPrimary
 	case AttemptKindFailover:
 		return AttemptKindFailover
-	case AttemptKindRetry:
-		return AttemptKindRetry
 	default:
 		return ""
 	}

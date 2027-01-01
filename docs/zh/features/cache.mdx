@@ -79,7 +79,7 @@ cache:
 
 两层缓存都在工作流和护栏修补之后运行，因此它们作用于最终发送到上游的请求。使用 `Cache-Control: no-cache` 或 `Cache-Control: no-store` 可以针对单个请求绕过缓存。[插件](/zh/advanced/plugins#决策)也可以在其决策中使用 `NoStore`，使某个响应不进入两层缓存；将请求特定数据恢复到回复中的护栏就是这样做的，以确保恢复后的文本绝不会被重放给其他调用方。[`/v1/responses`](/zh/advanced/responses-api#后台响应) 上的 `background: true` 请求同样会绕过两层缓存：它的 `queued` 响应体携带一个只属于某个调用方响应的 id。
 
-有关语义缓存的完整设计和存储选项，请参阅 [ADR-0006](/adr/0006-semantic-response-cache)。
+有关语义缓存的完整设计和存储选项，请参阅 [ADR-0006](https://github.com/ENTERPILOT/GoModel/blob/main/docs/adr/0006-semantic-response-cache.md)。
 
 ## 精确缓存键的组成
 

@@ -100,15 +100,18 @@ const MaxMinChunkChars = 16 * 1024
 //     Decision.Text for it, drop discards it (tail included).
 //  2. Of the resulting window, everything but the last N characters is
 //     emitted to the client; the last N become the new tail.
-//  3. An event that is not held (finish, usage, other, a tool call
-//     announced with empty arguments) first flushes every window, a delta
-//     of another kind for the same choice flushes that choice's windows of
-//     other kinds (its reasoning before its text, its text before its
-//     first tool call), and
-//     the upstream end flushes them all before OnEnd: t sees the tail once
-//     more (Overlap equal to its length) and the result is emitted in
-//     full. Windows of one kind (parallel tool calls) are independent and
-//     may interleave without flushing each other.
+//  3. Events without text that do not close a window (usage chunks, empty
+//     deltas, content-filter annotations, tool-call announcements for
+//     parallel calls) pass through without flushing withheld text. When a
+//     choice finishes, only that choice's windows are flushed; a delta of
+//     another kind for the same choice (or an empty-arguments tool-call
+//     announcement) flushes that choice's windows of other kinds (its
+//     reasoning before its text, its text before its first tool call); a
+//     part or item closing event flushes the window it closes; and the
+//     upstream end flushes every remaining window before OnEnd: t sees the
+//     tail once more (Overlap equal to its length) and the result is
+//     emitted in full. Windows of one kind (parallel tool calls) are
+//     independent and may interleave without flushing each other.
 //
 // The first chunk of a window's run stays the template of its re-segmented
 // events until something is emitted from it, so members only that chunk
@@ -181,32 +184,58 @@ type transformedSSEStream struct {
 	finalErr       error
 }
 
-// pendingKey identifies a window: a choice's text, or the arguments of one
-// of its tool calls.
+// pendingKey identifies a window: a choice's text or reasoning part, or the
+// arguments of one of its tool calls.
 type pendingKey struct {
-	choice int
-	call   int
-	kind   EventKind
+	choice  int
+	call    int
+	item    int
+	part    int
+	summary bool
+	kind    EventKind
 }
 
 func keyOf(ev Event) pendingKey {
-	key := pendingKey{choice: ev.Choice, kind: ev.Kind}
+	key := pendingKey{
+		choice:  ev.Choice,
+		item:    ev.item,
+		part:    ev.part,
+		summary: ev.summary,
+		kind:    ev.Kind,
+	}
 	if ev.Kind == KindToolCallDelta {
 		key.call = ev.Call
 	}
 	return key
 }
 
-// held reports whether ev is re-segmented rather than relayed: text and
-// reasoning deltas, and tool-call deltas carrying arguments. A tool call
-// announced with empty arguments passes through, so its id and name are
-// relayed at once.
-func held(ev Event) bool {
+func (s *transformedSSEStream) isQueued(key pendingKey) bool {
+	p := s.pending[key]
+	return p != nil && p.queued
+}
+
+func (s *transformedSSEStream) hasQueuedToolCall(choice int) bool {
+	for _, key := range s.pendingOrder {
+		if key.choice == choice && key.kind == KindToolCallDelta {
+			return true
+		}
+	}
+	return false
+}
+
+// shouldHold reports whether ev is re-segmented rather than relayed: non-empty
+// text, reasoning, and tool-call argument deltas, any delta carrying its
+// choice's finish_reason, empty deltas for a window already open, and empty
+// tool-call announcements when an earlier tool call of that choice is still
+// queued (so tool-call announcements keep their call order). The first tool
+// call announced with empty arguments while no tool call is queued passes
+// through so its id and name are relayed at once.
+func (s *transformedSSEStream) shouldHold(ev Event) bool {
 	switch ev.Kind {
 	case KindTextDelta, KindReasoningDelta:
-		return true
+		return ev.Text != "" || ev.ClosesChoice || s.isQueued(keyOf(ev))
 	case KindToolCallDelta:
-		return ev.Text != ""
+		return ev.Text != "" || ev.ClosesChoice || s.hasQueuedToolCall(ev.Choice)
 	}
 	return false
 }
@@ -231,8 +260,13 @@ type pendingText struct {
 	templateTerminal bool
 	// armed says the template is the first chunk of the run and nothing
 	// was emitted from it yet, so it is kept until something is.
-	armed   bool
-	dataBuf []byte
+	armed bool
+	// emptyAnnouncement marks an empty-text announcement chunk (such as a
+	// second tool call announced with arguments "") held behind an earlier
+	// window that has not received any non-empty delta yet, so flushOne
+	// delivers the announcement instead of dropping it.
+	emptyAnnouncement bool
+	dataBuf           []byte
 	// closer is the latest chunk of the run that carried once-per-choice
 	// members (a chat chunk's finish_reason and usage), owed to the client
 	// while terminal is set.
@@ -372,12 +406,12 @@ func (s *transformedSSEStream) handleOne(raw RawEvent) {
 		s.write(raw.Raw)
 		return
 	}
-	if (s.opts.LookbehindChars > 0 || s.opts.MinChunkChars > 0) && held(ev) {
+	if (s.opts.LookbehindChars > 0 || s.opts.MinChunkChars > 0) && s.shouldHold(ev) {
 		s.hold(ev)
 		return
 	}
 	if len(s.pendingOrder) > 0 {
-		s.flushPending()
+		s.flushBefore(ev)
 		if s.ended {
 			return
 		}
@@ -500,9 +534,11 @@ func (s *transformedSSEStream) callEnd() {
 // order.
 func (s *transformedSSEStream) hold(ev Event) {
 	key := keyOf(ev)
-	s.flushOthers(key)
-	if s.ended {
-		return
+	if ev.Text != "" || ev.ClosesChoice {
+		s.flushOthers(key)
+		if s.ended {
+			return
+		}
 	}
 	p := s.pending[key]
 	if p == nil {
@@ -516,13 +552,24 @@ func (s *transformedSSEStream) hold(ev Event) {
 	if p.pending == "" && !p.armed {
 		s.setTemplate(p, ev)
 		p.armed = true
+		if ev.Text == "" && p.tail == "" {
+			p.emptyAnnouncement = true
+		}
+	}
+	if ev.Text != "" {
+		p.emptyAnnouncement = false
 	}
 	if _, terminal := s.codec.StripTerminal(ev); terminal {
 		s.setCloser(p, ev)
 	}
 
 	p.pending += ev.Text
-	if utf8.RuneCountInString(p.pending) < s.opts.MinChunkChars {
+	if (ev.ClosesChoice && s.opts.LookbehindChars == 0) || p.pending == "" || utf8.RuneCountInString(p.pending) < s.opts.MinChunkChars {
+		if ev.ClosesChoice {
+			s.flushWhere(func(other pendingKey) bool {
+				return other.choice == ev.Choice
+			})
+		}
 		return
 	}
 	window := p.tail + p.pending
@@ -530,6 +577,11 @@ func (s *transformedSSEStream) hold(ev Event) {
 	result, ok := s.inspect(key, p, window, utf8.RuneCountInString(p.tail), false)
 	if !ok {
 		p.tail = ""
+		if ev.ClosesChoice && !s.ended {
+			s.flushWhere(func(other pendingKey) bool {
+				return other.choice == ev.Choice
+			})
+		}
 		return
 	}
 	head, tail := splitTail(result, s.opts.LookbehindChars)
@@ -543,6 +595,11 @@ func (s *transformedSSEStream) hold(ev Event) {
 	// nothing was emitted from yet stays.
 	if !p.armed {
 		s.setTemplate(p, ev)
+	}
+	if ev.ClosesChoice {
+		s.flushWhere(func(other pendingKey) bool {
+			return other.choice == ev.Choice
+		})
 	}
 }
 
@@ -559,20 +616,76 @@ func (s *transformedSSEStream) flushPending() {
 	s.pendingOrder = s.pendingOrder[:0]
 }
 
-// flushOthers flushes the windows of key's choice that are of another kind.
-func (s *transformedSSEStream) flushOthers(key pendingKey) {
+// flushWhere flushes pending windows matching match in the order they were
+// opened, keeping the rest queued in place.
+func (s *transformedSSEStream) flushWhere(match func(pendingKey) bool) {
 	kept := s.pendingOrder[:0]
-	for _, other := range s.pendingOrder {
-		if other.choice != key.choice || other.kind == key.kind {
-			kept = append(kept, other)
+	for _, key := range s.pendingOrder {
+		if !match(key) {
+			kept = append(kept, key)
 			continue
 		}
-		s.flushOne(other)
+		s.flushOne(key)
 		if s.ended {
 			return
 		}
 	}
 	s.pendingOrder = kept
+}
+
+// flushOthers flushes the windows of key's choice that precede key in a
+// sequential stream: windows of another kind, and (for text or reasoning,
+// which do not interleave like parallel tool calls) earlier item/part
+// windows of the same kind.
+func (s *transformedSSEStream) flushOthers(key pendingKey) {
+	s.flushWhere(func(other pendingKey) bool {
+		if other.choice != key.choice {
+			return false
+		}
+		if other.kind != key.kind {
+			return true
+		}
+		return key.kind != KindToolCallDelta && other != key
+	})
+}
+
+// flushBefore flushes only the windows that ev closes or orders after.
+// Events that carry no text and close nothing leave every withheld window
+// intact.
+func (s *transformedSSEStream) flushBefore(ev Event) {
+	switch {
+	case ev.Kind == KindFinish || ev.ClosesChoice || ev.flush == flushChoice:
+		s.flushWhere(func(key pendingKey) bool {
+			return key.choice == ev.Choice
+		})
+	case ev.Kind == KindToolCallDelta:
+		s.flushOthers(keyOf(ev))
+	case ev.flush == flushTextPart:
+		s.flushWhere(func(key pendingKey) bool {
+			return key.choice == ev.Choice && key.kind == KindTextDelta && key.item == ev.item && key.part == ev.part
+		})
+	case ev.flush == flushReasoningPart:
+		s.flushWhere(func(key pendingKey) bool {
+			return key.choice == ev.Choice && key.kind == KindReasoningDelta && key.item == ev.item && key.part == ev.part && key.summary == ev.summary
+		})
+	case ev.flush == flushContentPart:
+		s.flushWhere(func(key pendingKey) bool {
+			return key.choice == ev.Choice && key.item == ev.item && key.part == ev.part &&
+				(key.kind == KindTextDelta || (key.kind == KindReasoningDelta && !key.summary))
+		})
+	case ev.flush == flushTextAndReasoning:
+		s.flushWhere(func(key pendingKey) bool {
+			return key.choice == ev.Choice && (key.kind == KindTextDelta || key.kind == KindReasoningDelta)
+		})
+	case ev.flush == flushToolCall:
+		s.flushWhere(func(key pendingKey) bool {
+			return key.choice == ev.Choice && key.kind == KindToolCallDelta && key.call == ev.Call
+		})
+	case ev.flush == flushItem:
+		s.flushWhere(func(key pendingKey) bool {
+			return key.choice == ev.Choice && key.item == ev.item
+		})
+	}
 }
 
 func (s *transformedSSEStream) flushOne(key pendingKey) {
@@ -583,9 +696,28 @@ func (s *transformedSSEStream) flushOne(key pendingKey) {
 	p.queued = false
 	window := p.tail + p.pending
 	if window == "" {
+		if p.emptyAnnouncement {
+			p.emptyAnnouncement = false
+			p.armed = false
+			ev := p.template
+			if p.terminal && !p.templateTerminal {
+				ev = p.head
+			} else {
+				p.terminal = false
+			}
+			ev.Seq = s.seq
+			s.seq++
+			s.apply(ev, nil)
+			if !s.ended {
+				s.emitEnvelope(key, p)
+			}
+			return
+		}
 		s.emitEnvelope(key, p)
+		p.armed = false
 		return
 	}
+	p.emptyAnnouncement = false
 	overlap := utf8.RuneCountInString(p.tail)
 	p.tail, p.pending = "", ""
 	result, ok := s.inspect(key, p, window, overlap, true)

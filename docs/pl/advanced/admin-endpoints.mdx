@@ -1244,6 +1244,21 @@ SSE, w polu `type` i w `_live_state` ładunku), dopóki przestarzałe nazwy nie
 zostaną usunięte; daty usunięcia jeszcze nie ustalono. Aby przejść na nowe
 nazwy, podaj `types=request_log,usage`.
 
+Gdy kilka replik korzysta ze wspólnej bazy danych, stream przekazuje także
+requesty obsłużone przez pozostałe repliki jako zdarzenia `request_log.flushed`
+(`audit.flushed` w streamie używającym starych nazw) i `usage.flushed`, po ich
+utrwaleniu, zwykle w ciągu 7 sekund.
+
+Ich ładunek zawiera `_remote_written_at`, znacznik czasu repliki zapisującej,
+w mikrosekundach Unix. `GET /admin/request-logs`,
+`/admin/request-logs/sessions` i `/admin/usage/log` zwracają `as_of`, gdy odpowiedni czytnik jest dostępny.
+Jest to znacznik czasu repliki odczytującej w tej samej skali, pobrany przed
+zapytaniem do bazy danych. Wpis z innej repliki ze znacznikiem czasu nie późniejszym niż `as_of`
+nie musi być uwzględniony w zwróconej stronie ani w jej sumach: zapis mógł
+otrzymać znacznik czasu przed odczytem, ale zostać zatwierdzony po nim.
+
+Zobacz [logi na żywo z wielu replik](/pl/guides/production#logi-na-żywo-z-wielu-replik).
+
 ## Wyłączanie funkcji administracyjnych
 
 Aby wyłączyć wszystkie funkcje administracyjne:

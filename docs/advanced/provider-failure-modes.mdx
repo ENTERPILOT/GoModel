@@ -69,7 +69,8 @@ non-failing rows appear.
 
 Gemini's native API (the default for Gemini and Vertex AI) can end a turn with
 `MALFORMED_FUNCTION_CALL` or `MALFORMED_RESPONSE`, output Gemini could not
-encode (usually a broken tool call), or with `STOP` and no output at all.
+encode (usually a broken tool call), or with `STOP` when there is no usable
+output and Gemini reports zero or no `candidatesTokenCount`.
 Passed through, these read as a finished turn, and an agent such as Claude
 Code stops mid-task. GoModel fails them instead, with
 `502 Gemini returned no usable output: <reason>` and at most 240 bytes of

@@ -163,6 +163,13 @@ models:
 #   max_reasoning_effort  lowers a higher reasoning effort to this level (none,
 #                         minimal, low, medium, high, xhigh, max); a model that
 #                         cannot reason below a minimum level keeps that minimum
+#                         (on CommandCode's OpenAI-compatible chat route, a
+#                         "none" ceiling lands on that adapter's floor — "low"
+#                         — never on upstream "off", and an explicit client
+#                         "none" under a higher ceiling keeps its meaning and
+#                         becomes "off"; Claude models on its native
+#                         /messages route are unaffected, where "none"
+#                         stays disabled thinking)
 #   max_output_tokens     lowers a higher output token limit (max_tokens,
 #                         max_completion_tokens, max_output_tokens) to this
 #                         number and sets it on a request that sends none
@@ -778,10 +785,25 @@ providers:
     api_key: "${COREWEAVE_API_KEY}"
     # base_url defaults to "https://api.inference.wandb.ai/v1".
 
+  fluence:
+    type: fluence
+    api_key: "${FLUENCE_API_KEY}"
+    # base_url defaults to "https://api.fluence.cloud/v1".
+
   atlara:
     type: atlara
     api_key: "${ATLARA_API_KEY}"
     # base_url defaults to "https://api.atlara.ai/v1".
+
+  cortecs:
+    type: cortecs
+    api_key: "${CORTECS_API_KEY}"
+    # base_url defaults to "https://api.cortecs.ai/v1".
+
+  entrim:
+    type: entrim
+    api_key: "${ENTRIM_API_KEY}"
+    # base_url defaults to "https://api.entrim.ai/v1".
 
   nvidia-nim:
     type: nvidia-nim
@@ -802,6 +824,16 @@ providers:
     type: aimlapi
     api_key: "${AIMLAPI_API_KEY}"
     # base_url defaults to "https://api.aimlapi.com/v1".
+
+  kunavo:
+    type: kunavo
+    api_key: "${KUNAVO_API_KEY}"
+    # base_url defaults to "https://api.kunavo.com/v1".
+
+  sidehop:
+    type: sidehop
+    api_key: "${SIDEHOP_API_KEY}"
+    # base_url defaults to "https://api.sidehop.com/v1".
 
   trustedrouter:
     type: trustedrouter
@@ -863,9 +895,13 @@ providers:
     # server speaks the same API without authentication: set base_url
     # (e.g. "http://localhost:8009") and omit api_key. Name it "kev" to see
     # that name in logs and usage; no separate provider type is needed.
-    # Pinned versions such as "jev-1.13.0" route here without being listed.
-    # Jev is priced per input token and is not in the upstream model catalog;
-    # declare its pricing here to have the gateway cost System One requests.
+    # Pinned versions such as "jev-1.13.0" route here without being listed
+    # unless a models: list (allowlist is the default models_mode) or
+    # model_filter restricts the provider. Jev is priced per input token and is
+    # not in the upstream model catalog; declare its pricing with
+    # models_mode: merge to keep discovered aliases and pinned versions
+    # routable alongside it.
+    # models_mode: merge
     # models:
     #   - id: "jev-1.13.0"
     #     metadata:
@@ -901,6 +937,10 @@ providers:
   opencode_go:
     type: opencode_go
     api_key: "${OPENCODE_GO_API_KEY}"
+
+  commandcode:
+    type: commandcode
+    api_key: "${COMMANDCODE_API_KEY}"
 
   ollama:
     type: ollama

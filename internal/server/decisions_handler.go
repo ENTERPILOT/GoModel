@@ -23,11 +23,12 @@ var decisionsRoute = nativeJSONRoute{path: "/v1/decisions", endpoint: "decisions
 //
 // It accepts OpenAI's Decisions request (an input plus a list of predicate,
 // choice, and score questions) and forwards it to a provider that answers
-// it: OpenAI natively, and jev (Jev and Kev) by translating to System One
-// and back, so the answer is always OpenAI's shape.
+// it: OpenAI natively, jev (Jev and Kev) by translating to System One and
+// back, and gemini by translating to Gemini's Decisions API and back, so the
+// answer is always OpenAI's shape.
 //
 // @Summary      Answer typed questions about an input (OpenAI Decisions)
-// @Description  Available when an openai, jev, openrouter, or azure provider is configured. OpenAI models answer natively; Azure gpt-6-luna deployments answer natively too; jev models (Jev, Kev), OpenRouter's decision models, and Azure Microsoft-Decision-1 deployments answer through System One, translated both ways. Hosted Jev reads images sent as base64 data URLs; Kev, OpenRouter, and Microsoft-Decision-1 read text only.
+// @Description  Available when an openai, jev, openrouter, azure, or gemini provider is configured. OpenAI models answer natively; Azure gpt-6-luna deployments answer natively too; jev models (Jev, Kev), OpenRouter's decision models, and Azure Microsoft-Decision-1 deployments answer through System One, and Gemini's decision models (gemini-decision-1) through Gemini's Decisions API, translated both ways. Hosted Jev reads images sent as base64 data URLs and Gemini reads them inline or linked; Kev, OpenRouter, and Microsoft-Decision-1 read text only.
 // @Tags         decisions
 // @Accept       json
 // @Produce      json
@@ -48,7 +49,7 @@ func (h *Handler) Decisions(c *echo.Context) error {
 func (s *translatedInferenceService) serveDecisions(c *echo.Context) error {
 	router, ok := s.provider.(core.RoutableDecisions)
 	if !ok || len(router.DecisionsProviderTypes()) == 0 {
-		return handleError(c, core.NewNotFoundError("POST "+decisionsRoute.path+" is available only when an openai, jev, openrouter, or azure provider is configured"))
+		return handleError(c, core.NewNotFoundError("POST "+decisionsRoute.path+" is available only when an openai, jev, openrouter, azure, or gemini provider is configured"))
 	}
 	body, err := requestBodyBytes(c)
 	if err != nil {
@@ -113,16 +114,25 @@ func (s *translatedInferenceService) serveDecisions(c *echo.Context) error {
 // chain still applies, and targets that cannot read images are skipped there
 // too.
 func (s *translatedInferenceService) imageReadingFailover(ctx context.Context, router core.RoutableDecisions, workflow *core.Workflow, images decisionImages) (*core.Workflow, bool) {
+	return s.readingFailover(ctx, workflow, func(selector core.ModelSelector, providerType string) bool {
+		return s.decisionsUnsupportedReason(router, selector, providerType) == "" && s.readsImages(selector, providerType, images)
+	})
+}
+
+// readingFailover returns workflow routed to the first target of its
+// failover chain that reads the request's input, as reads reports, and that
+// the caller may use.
+func (s *translatedInferenceService) readingFailover(ctx context.Context, workflow *core.Workflow, reads func(selector core.ModelSelector, providerType string) bool) (*core.Workflow, bool) {
 	inference := s.inference()
 	for _, selector := range inference.FailoverSelectors(workflow) {
 		providerType := inference.ProviderTypeForSelector(selector, "")
-		if s.decisionsUnsupportedReason(router, selector, providerType) != "" || !s.readsImages(selector, providerType, images) {
+		if !reads(selector, providerType) {
 			continue
 		}
 		if s.modelAuthorizer != nil && s.modelAuthorizer.ValidateModelAccess(ctx, workflow.Resolution.Requested, selector) != nil {
 			continue
 		}
-		slog.Debug("decision request with images starts at the first failover target that reads them",
+		slog.Debug("decision request starts at the first failover target that reads its input",
 			"resolved_model", workflow.Resolution.ResolvedQualifiedModel(),
 			"target_model", selector.QualifiedModel(),
 		)
@@ -137,7 +147,7 @@ func (s *translatedInferenceService) imageReadingFailover(ctx context.Context, r
 // unreadableImagesError explains why the resolved model cannot read the
 // request's images, when no failover target can either.
 func unreadableImagesError(resolution *core.RequestModelResolution, images decisionImages) error {
-	message := fmt.Sprintf("model %q does not read images; send text only, or use a model that reads images, such as openai/gpt-6-luna or a hosted jev model", resolution.RequestedQualifiedModel())
+	message := fmt.Sprintf("model %q does not read images; send text only, or use a model that reads images, such as openai/gpt-6-luna, gemini-decision-1, or a hosted jev model", resolution.RequestedQualifiedModel())
 	if images.links && strings.TrimSpace(resolution.ProviderType) == jevProviderType {
 		message = fmt.Sprintf("model %q takes images inline: send each image as a base64 data URL (data:image/png;base64,...), not a link", resolution.RequestedQualifiedModel())
 	}
@@ -237,16 +247,16 @@ func decisionInputImages(input json.RawMessage) decisionImages {
 
 // decisionsUnsupportedReason explains why a model cannot answer a Decisions
 // request, or returns "" when it can. Its provider must serve Decisions, and
-// since OpenRouter also serves chat models, an OpenRouter model must be one of
-// its System One decision models, by the rule /v1/systemone applies. Azure
-// serves OpenAI's Decisions API natively too, so any Azure model may answer;
-// see decisionsEndpoint.
+// since OpenRouter and Gemini also serve chat models, a model of theirs must
+// be a decision model, by the rule /v1/systemone applies. Azure serves
+// OpenAI's Decisions API natively too, so any Azure model may answer; see
+// decisionsEndpoint.
 func (s *translatedInferenceService) decisionsUnsupportedReason(router core.RoutableDecisions, selector core.ModelSelector, providerType string) string {
 	providerType = strings.TrimSpace(providerType)
 	if !slices.Contains(router.DecisionsProviderTypes(), providerType) {
 		return fmt.Sprintf("is served by provider type %s, which has no decisions API", providerType)
 	}
-	if providerType == openRouterProviderType {
+	if providerType == openRouterProviderType || providerType == geminiProviderType {
 		return s.systemOneUnsupportedReason(systemOneEvaluate, selector, providerType)
 	}
 	return ""
@@ -308,7 +318,7 @@ func decisionsUnsupportedModelError(requestID string, resolution *core.RequestMo
 		target += fmt.Sprintf(" (resolved to %q)", resolved)
 	}
 	return core.NewInvalidRequestError(fmt.Sprintf(
-		"model %s %s; use a decision model such as openai/gpt-6-luna, a jev model, one of OpenRouter's decision models, or an Azure gpt-6-luna or Microsoft-Decision-1 deployment",
+		"model %s %s; use a decision model such as openai/gpt-6-luna, a jev model, one of OpenRouter's decision models, an Azure gpt-6-luna or Microsoft-Decision-1 deployment, or gemini-decision-1",
 		target, reason,
 	), nil).WithParam("model")
 }
