@@ -62,7 +62,12 @@ type ManagedProviderCredential struct {
 	// missing entry leaves that key on ProxyURL. Like ProxyURL an entry may
 	// carry credentials.
 	APIKeyProxyURLs []string
-	Models          []string
+	// APIKeyDescriptions[i] is the operator's note on APIKeys[i], such as the
+	// account the key belongs to; an empty or missing entry leaves that key
+	// unlabeled. It is shown beside the masked key and is neither a secret
+	// nor part of what the provider is built from.
+	APIKeyDescriptions []string
+	Models             []string
 	// ModelsMode overrides the global configured provider models mode for
 	// this provider: "fallback", "allowlist", or "merge". Empty uses the
 	// global mode.
@@ -682,6 +687,9 @@ func comparableCredential(c ManagedProviderCredential) ManagedProviderCredential
 	}
 	if len(c.APIKeyProxyURLs) == 0 {
 		c.APIKeyProxyURLs = nil
+	}
+	if len(c.APIKeyDescriptions) == 0 {
+		c.APIKeyDescriptions = nil
 	}
 	return c
 }

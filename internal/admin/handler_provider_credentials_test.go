@@ -1207,3 +1207,89 @@ func TestUpsertProviderCredential_RefusesTheRemovedKeyProxyField(t *testing.T) {
 		})
 	}
 }
+
+func TestUpsertProviderCredential_APIKeyDescriptions(t *testing.T) {
+	const maskA, maskB, maskC = `"***********#1"`, `"***********#2"`, `"***********#3"`
+	tests := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{
+			name: "a description changes without the key being sent again",
+			body: `"api_keys":[` + maskA + `,` + maskB + `,` + maskC + `],"api_key_descriptions":["Primary — chat","Backup — team account","Batch"]`,
+			want: []string{"Primary — chat", "Backup — team account", "Batch"},
+		},
+		{
+			name: "descriptions are saved at the position sent, after keys are reordered and one removed",
+			body: `"api_keys":[` + maskC + `,` + maskA + `],"api_key_descriptions":["Batch","Primary"]`,
+			want: []string{"Batch", "Primary"},
+		},
+		{
+			name: "blank descriptions leave keys unlabeled and are trimmed off the end",
+			body: `"api_keys":[` + maskA + `,` + maskB + `,` + maskC + `],"api_key_descriptions":["  ","  Backup ",""]`,
+			want: []string{"", "Backup"},
+		},
+		{
+			name: "an empty list clears every description",
+			body: `"api_keys":[` + maskA + `,` + maskB + `,` + maskC + `],"api_key_descriptions":[]`,
+			want: nil,
+		},
+		{
+			name: "a request without the list keeps each description on its key",
+			body: `"api_keys":["sk-new",` + maskC + `," sk-a "]`,
+			want: []string{"", "Batch", "Primary"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newProviderCredentialsAdminFake()
+			fake.rows["multi"] = providers.ManagedProviderCredential{
+				Name:               "multi",
+				Type:               "openai",
+				APIKeys:            []string{"sk-a", "sk-b", "sk-c"},
+				APIKeyDescriptions: []string{"Primary", "", "Batch"},
+				Enabled:            true,
+			}
+			h := newProviderCredentialsHandler(fake)
+
+			c, rec := echotest.Request(t, http.MethodPut, "/admin/provider-credentials", `{"name":"multi","type":"openai",`+tt.body+`}`)
+			require.NoError(t, h.UpsertProviderCredential(c))
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+			assert.Equal(t, tt.want, fake.rows["multi"].APIKeyDescriptions)
+
+			// The view lists the descriptions unmasked beside the masked keys,
+			// and nothing a description says is ever a key.
+			var view providerCredentialViewResponse
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &view))
+			assert.Equal(t, tt.want, view.APIKeyDescriptions)
+			assert.Equal(t, redactAPIKeys(fake.rows["multi"].APIKeys), view.APIKeys)
+			assert.Len(t, view.APIKeys, len(fake.rows["multi"].APIKeys))
+		})
+	}
+}
+
+func TestListProviderCredentials_ListsAPIKeyDescriptions(t *testing.T) {
+	fake := newProviderCredentialsAdminFake()
+	fake.rows["multi"] = providers.ManagedProviderCredential{
+		Name:               "multi",
+		Type:               "openai",
+		APIKeys:            []string{"sk-a", "sk-b"},
+		APIKeyDescriptions: []string{"", "Backup — team account"},
+		Enabled:            true,
+	}
+	fake.rows["plain"] = providers.ManagedProviderCredential{Name: "plain", Type: "openai", APIKeys: []string{"sk-c"}, Enabled: true}
+	h := newProviderCredentialsHandler(fake)
+
+	c, rec := echotest.Request(t, http.MethodGet, "/admin/provider-credentials", "")
+	require.NoError(t, h.ListProviderCredentials(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var views []map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &views))
+	require.Len(t, views, 2)
+	assert.Equal(t, []any{"", "Backup — team account"}, views[0]["api_key_descriptions"])
+	assert.NotContains(t, views[1], "api_key_descriptions", "a provider without descriptions lists none")
+}

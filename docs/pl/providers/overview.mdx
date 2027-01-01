@@ -34,7 +34,10 @@ gateway zachowuje zapisaną wartość. Wyłączenie providera (zamiast usunięci
 wyrejestrowuje go z routingu, ale zachowuje jego konfigurację. W formularzu
 dashboardu dostępna jest ta sama rotacja wielu kluczy, którą obsługują zmienne
 środowiskowe (`api_keys`, uporządkowana lista), oraz
-[proxy wychodzące](/pl/providers/outbound-proxy) per provider.
+[proxy wychodzące](/pl/providers/outbound-proxy) per provider. Każdy klucz może
+mieć opcjonalny opis, np. `Główny — czat`, widoczny pod zamaskowanym kluczem,
+żeby dało się odróżnić kilka kluczy; opis można zmienić bez ponownego
+wpisywania klucza.
 
 Każdy provider ma też ustawienie `billable`, domyślnie włączone. Wyłącz je dla
 providera, za którego koszt wywołujący nie jest ci winien, np. własnego klucza

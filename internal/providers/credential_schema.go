@@ -11,6 +11,7 @@ import (
 // used verbatim as an error `param` and as a dashboard form field id.
 const (
 	CredentialFieldAPIKeys                  = "api_keys"
+	CredentialFieldAPIKeyDescriptions       = "api_key_descriptions" //nolint:gosec // G101: field name, not a credential.
 	CredentialFieldSessionStickyKeys        = "session_sticky_keys"
 	CredentialFieldBillable                 = "billable"
 	CredentialFieldBaseURL                  = "base_url"
