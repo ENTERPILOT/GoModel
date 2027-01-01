@@ -95,6 +95,14 @@ var canonicalEffortRanks = [...]string{
 	"max",
 }
 
+// EffortLevelForRank returns the canonical effort token for rank (0..6), or "".
+func EffortLevelForRank(rank int8) string {
+	if rank < 0 || int(rank) >= len(canonicalEffortRanks) {
+		return ""
+	}
+	return canonicalEffortRanks[rank]
+}
+
 // EffortBit returns the bit for an effort token, or 0 when unrecognized.
 func EffortBit(effort string) EffortBitset {
 	switch strings.ToLower(strings.TrimSpace(effort)) {
@@ -418,7 +426,7 @@ func CompileModelRuntimeTraits(providerType, modelID string, meta *ModelMetadata
 		}
 	}
 	if len(meta.Endpoints) > 0 {
-		traits.Flags &^= TraitSupportsMessagesEndpoint | TraitSupportsOpenAIMantlePath
+		traits.Flags &^= TraitSupportsResponses | TraitSupportsMessagesEndpoint | TraitSupportsOpenAIMantlePath
 		for _, ep := range meta.Endpoints {
 			switch strings.TrimSpace(ep) {
 			case "/v1/responses", "/responses":

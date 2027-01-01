@@ -38,14 +38,35 @@ const defaultEffort = "high"
 //
 // It is for a request forwarded to Anthropic in its own dialect; one the
 // translated pipeline serves is lowered there.
+// NativeCeilingOptions describes the target model's thinking contract for
+// native Anthropic Messages ceiling enforcement.
+type NativeCeilingOptions struct {
+	AlwaysThinks      bool
+	DefaultThinks     bool
+	CapDefault        bool
+	UseBudgetStyle    bool
+	DefaultEffort     string
+	MinPositiveEffort string
+}
+
 func WithinCeilings(req *MessagesRequest, effortCeiling string, tokenCeiling int, alwaysThinks bool) (*MessagesRequest, bool) {
-	return WithinCeilingsWithOptions(req, effortCeiling, tokenCeiling, alwaysThinks, false, false)
+	return WithinCeilingsForModel(req, effortCeiling, tokenCeiling, NativeCeilingOptions{AlwaysThinks: alwaysThinks})
 }
 
 // WithinCeilingsWithOptions behaves like WithinCeilings, and when capDefault
 // is true also constrains omitted thinking/effort on models that think by
 // default (alwaysThinks or defaultThinks).
 func WithinCeilingsWithOptions(req *MessagesRequest, effortCeiling string, tokenCeiling int, alwaysThinks, defaultThinks, capDefault bool) (*MessagesRequest, bool) {
+	return WithinCeilingsForModel(req, effortCeiling, tokenCeiling, NativeCeilingOptions{
+		AlwaysThinks:  alwaysThinks,
+		DefaultThinks: defaultThinks,
+		CapDefault:    capDefault,
+	})
+}
+
+// WithinCeilingsForModel lowers req to effortCeiling and tokenCeiling using
+// the target model's thinking options.
+func WithinCeilingsForModel(req *MessagesRequest, effortCeiling string, tokenCeiling int, opts NativeCeilingOptions) (*MessagesRequest, bool) {
 	if req == nil {
 		return req, false
 	}
@@ -57,9 +78,9 @@ func WithinCeilingsWithOptions(req *MessagesRequest, effortCeiling string, token
 		maxTokens = tokenCeiling
 	}
 	if strings.TrimSpace(effortCeiling) != "" {
-		thinking, effort = effortWithinCeiling(thinking, effort, effortCeiling, alwaysThinks, defaultThinks, capDefault)
+		thinking, effort = effortWithinCeiling(thinking, effort, effortCeiling, opts)
 	}
-	if maxTokens < req.MaxTokens && thinking != nil && thinking.Type == "enabled" && thinking.BudgetTokens >= maxTokens {
+	if (maxTokens < req.MaxTokens || req.Thinking == nil) && maxTokens > 0 && thinking != nil && thinking.Type == "enabled" && thinking.BudgetTokens >= maxTokens {
 		budget := max(maxTokens-thinkingAnswerRoom, minThinkingBudget)
 		if budget >= maxTokens {
 			thinking = &Thinking{Type: "disabled"}
@@ -89,7 +110,16 @@ func WithinCeilingsWithOptions(req *MessagesRequest, effortCeiling string, token
 
 // effortWithinCeiling lowers a thinking config and an output_config effort
 // to ceiling. thinking is returned as it is, or replaced, never edited.
-func effortWithinCeiling(thinking *Thinking, effort, ceiling string, alwaysThinks, defaultThinks, capDefault bool) (*Thinking, string) {
+func effortWithinCeiling(thinking *Thinking, effort, ceiling string, opts NativeCeilingOptions) (*Thinking, string) {
+	defEffort := strings.ToLower(strings.TrimSpace(opts.DefaultEffort))
+	if defEffort == "" {
+		defEffort = defaultEffort
+	}
+	minEffort := strings.ToLower(strings.TrimSpace(opts.MinPositiveEffort))
+	if minEffort == "" {
+		minEffort = "low"
+	}
+	targetEffort := messagesEffortFor(ceiling, minEffort)
 	limit := requestparams.EffortRank(ceiling)
 	exceeds := func(level string) bool {
 		rank := requestparams.EffortRank(level)
@@ -97,20 +127,29 @@ func effortWithinCeiling(thinking *Thinking, effort, ceiling string, alwaysThink
 	}
 	budget := effortBudget(ceiling)
 	thinks := thinking != nil && thinking.Type != "" && thinking.Type != "disabled"
-	if capDefault && (alwaysThinks || defaultThinks) && thinking == nil && strings.TrimSpace(effort) == "" {
+	if opts.CapDefault && (opts.AlwaysThinks || opts.DefaultThinks) && thinking == nil {
 		if budget == 0 {
-			if !alwaysThinks {
-				return &Thinking{Type: "disabled"}, ""
+			if !opts.AlwaysThinks {
+				if strings.TrimSpace(effort) != "" && exceeds(effort) {
+					effort = targetEffort
+				}
+				return &Thinking{Type: "disabled"}, effort
 			}
-			return &Thinking{Type: "adaptive"}, messagesEffort(ceiling)
+			if opts.UseBudgetStyle {
+				return &Thinking{Type: "enabled", BudgetTokens: minThinkingBudget}, ""
+			}
+			return &Thinking{Type: "adaptive"}, targetEffort
 		}
-		if exceeds(defaultEffort) {
-			return &Thinking{Type: "adaptive"}, messagesEffort(ceiling)
+		if strings.TrimSpace(effort) == "" && exceeds(defEffort) {
+			if opts.UseBudgetStyle {
+				return &Thinking{Type: "enabled", BudgetTokens: budget}, ""
+			}
+			return &Thinking{Type: "adaptive"}, targetEffort
 		}
 	}
 	switch {
 	case !thinks || budget > 0:
-	case !alwaysThinks:
+	case !opts.AlwaysThinks:
 		thinking, thinks = &Thinking{Type: "disabled"}, false
 	case thinking.Type != "adaptive":
 		thinking = &Thinking{Type: "adaptive"}
@@ -118,15 +157,26 @@ func effortWithinCeiling(thinking *Thinking, effort, ceiling string, alwaysThink
 	switch {
 	case strings.TrimSpace(effort) != "":
 		if exceeds(effort) {
-			effort = messagesEffort(ceiling)
+			effort = targetEffort
 		}
-	case thinks && thinking.Type == "adaptive" && exceeds(defaultEffort):
-		effort = messagesEffort(ceiling)
+	case thinks && thinking.Type == "adaptive" && exceeds(defEffort):
+		effort = targetEffort
 	}
 	if thinks && thinking.Type == "enabled" && thinking.BudgetTokens > budget {
 		thinking = &Thinking{Type: "enabled", BudgetTokens: budget}
 	}
 	return thinking, effort
+}
+
+func messagesEffortFor(ceiling, minEffort string) string {
+	level := strings.ToLower(strings.TrimSpace(ceiling))
+	if minRank := requestparams.EffortRank(minEffort); minRank >= 1 {
+		if cRank := requestparams.EffortRank(level); cRank >= 0 && cRank < minRank {
+			return minEffort
+		}
+		return level
+	}
+	return messagesEffort(ceiling)
 }
 
 // EffortWithinCeiling returns the output_config.effort a body may carry for

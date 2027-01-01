@@ -117,6 +117,20 @@ func TestModelTraitsEdgeCases(t *testing.T) {
 			Endpoints: []string{"/v1/chat/completions"},
 		})
 		assert.False(t, explicit.Has(TraitSupportsMessagesEndpoint))
+
+		gptChatOnly := CompileModelRuntimeTraits("openai", "gpt-5.5", &ModelMetadata{
+			Modes:     []string{"chat", "responses"},
+			Endpoints: []string{"/v1/chat/completions"},
+		})
+		assert.False(t, gptChatOnly.Has(TraitSupportsResponses))
+	})
+
+	t.Run("Groq fallback restricts reasoning to gpt-oss and qwen3", func(t *testing.T) {
+		r1 := CompileModelRuntimeTraits("groq", "deepseek-r1-distill-llama-70b", nil)
+		assert.Equal(t, ThinkingUnsupported, r1.ThinkingMode)
+
+		flashLite := CompileModelRuntimeTraits("gemini", "gemini-2.5-flash-lite", nil)
+		assert.Equal(t, ThinkingOnDemand, flashLite.ThinkingMode)
 	})
 
 	t.Run("DecodeInlineTextDataURL accepts quoted UTF-8 charset", func(t *testing.T) {

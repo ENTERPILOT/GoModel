@@ -198,10 +198,15 @@ func needsResponsesWithContext(ctx context.Context, req *core.ChatRequest) bool 
 		return false
 	}
 	traits := core.ResolveModelTraits(ctx, "openai", req.Model)
-	if len(req.Tools) > 0 && traits.Has(core.TraitChatToolsRequireNoReasoning) {
+	if len(req.Tools) > 0 && traits.Has(core.TraitSupportsResponses) && traits.Has(core.TraitChatToolsRequireNoReasoning) {
 		effort := providers.EffectiveChatEffort(ctx, req, traits)
-		if traits.ThinkingMode == core.ThinkingAlwaysOn || (effort != "" && effort != "none") {
+		if traits.ThinkingMode == core.ThinkingAlwaysOn {
 			return true
+		}
+		if effort != "" {
+			if mapped, keep := supportedEffortWithKeep(traits, effort); keep && !reasoningOff(mapped) {
+				return true
+			}
 		}
 	}
 	return traits.Has(core.TraitSupportsResponses) && hasContentChatCannotCarry(req.Messages)
@@ -231,6 +236,9 @@ func sentEffortWithContext(ctx context.Context, req *core.ChatRequest) string {
 	effort := providers.EffectiveChatEffort(ctx, req, traits)
 	mapped, keep := supportedEffortWithKeep(traits, effort)
 	if !keep {
+		if traits.ThinkingMode == core.ThinkingOnDemand && reasoningOff(effort) {
+			return "none"
+		}
 		return ""
 	}
 	return mapped
@@ -296,6 +304,9 @@ func chatToResponsesRequestWithContext(ctx context.Context, req *core.ChatReques
 		User:              req.User,
 		ServiceTier:       req.ServiceTier,
 		Store:             new(false),
+	}
+	if traits.Sampling == core.SamplingExclusiveTempTopP && out.Temperature != nil {
+		out.TopP = nil
 	}
 	if err := applyMappedChatFields(ctx, traits, out, req); err != nil {
 		return nil, err

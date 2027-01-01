@@ -97,7 +97,7 @@ func (s *translatedInferenceService) dispatchMessagesNative(c *echo.Context, req
 		}
 	}
 	ceilings := nativeMessagesCeilings(reqCtx, workflow, s.inference().RequestOverrides(reqCtx, workflow).Ceilings)
-	body, err = messagesBodyWithinCeilingsWithMode(body, decoded, ceilings, modelAlwaysThinks(reqCtx, workflow), modelDefaultThinks(reqCtx, workflow))
+	body, err = messagesBodyWithinCeilingsForModel(body, decoded, ceilings, nativeMessagesCeilingOptions(reqCtx, workflow, ceilings))
 	if err != nil {
 		return handleError(c, err)
 	}

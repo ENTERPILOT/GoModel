@@ -430,7 +430,7 @@ leaves out or sets to `null`, so a client that does not send them cannot lift a 
 `""`, `false`, `0`, or `[]` to clear one. `GET /admin/users` returns each
 node's own fields, a `request_policy` object with the values in force and
 the path each comes from (`default_model_from`, `max_reasoning_effort_from`,
-`cap_default_reasoning_effort_from`, `max_output_tokens_from`), and `api_access_limits`, the API access lists in
+`max_output_tokens_from`), and `api_access_limits`, the API access lists in
 force with the path of each. A credential scoped to a subtree cannot change the
 policy of its own scope root, only of paths below it.
 

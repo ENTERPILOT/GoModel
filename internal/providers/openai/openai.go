@@ -140,7 +140,11 @@ func adaptChatRequestWithContext(ctx context.Context, req *core.ChatRequest) (*c
 	if explicitEffort == "" && len(req.Tools) > 0 &&
 		traits.Has(core.TraitChatToolsRequireNoReasoning) && traits.ThinkingMode != core.ThinkingAlwaysOn &&
 		!req.ExtraFields.HasAny("reasoning_effort") {
-		return providers.AdaptReasoningEffortRequest(req, "none")
+		offToken := "none"
+		if mapped, keep := supportedEffortWithKeep(traits, "none"); keep && reasoningOff(mapped) {
+			offToken = mapped
+		}
+		return providers.AdaptReasoningEffortRequest(req, offToken)
 	}
 	effort := providers.EffectiveChatEffort(ctx, req, traits)
 	if effort == "" {

@@ -151,4 +151,43 @@ func TestWithinCeilingsCapDefaultReasoningEffort(t *testing.T) {
 	assert.True(t, changed)
 	assert.Equal(t, &Thinking{Type: "adaptive"}, got.Thinking)
 	assert.Equal(t, &OutputConfig{Effort: "low"}, got.OutputConfig)
+
+	// Default-on model with explicit output_config.effort and no thinking block
+	// still gets thinking disabled under a none ceiling.
+	withEffort := &MessagesRequest{MaxTokens: 4096, OutputConfig: &OutputConfig{Effort: "high"}}
+	got, changed = WithinCeilingsWithOptions(withEffort, "none", 0, false, true, true)
+	assert.True(t, changed)
+	assert.Equal(t, &Thinking{Type: "disabled"}, got.Thinking)
+	assert.Equal(t, &OutputConfig{Effort: "low"}, got.OutputConfig)
+
+	// Always-on model with custom MinPositiveEffort uses that minimum.
+	got, changed = WithinCeilingsForModel(req, "none", 0, NativeCeilingOptions{
+		AlwaysThinks:      true,
+		DefaultThinks:     true,
+		CapDefault:        true,
+		MinPositiveEffort: "medium",
+	})
+	assert.True(t, changed)
+	assert.Equal(t, &Thinking{Type: "adaptive"}, got.Thinking)
+	assert.Equal(t, &OutputConfig{Effort: "medium"}, got.OutputConfig)
+
+	// Declared DefaultEffort: "max" is capped under a "high" ceiling.
+	got, changed = WithinCeilingsForModel(req, "high", 0, NativeCeilingOptions{
+		DefaultThinks: true,
+		CapDefault:    true,
+		DefaultEffort: "max",
+	})
+	assert.True(t, changed)
+	assert.Equal(t, &Thinking{Type: "adaptive"}, got.Thinking)
+	assert.Equal(t, &OutputConfig{Effort: "high"}, got.OutputConfig)
+
+	// Budget-style default-on model constructs enabled thinking with budget_tokens.
+	got, changed = WithinCeilingsForModel(&MessagesRequest{MaxTokens: 2048}, "low", 0, NativeCeilingOptions{
+		DefaultThinks:  true,
+		CapDefault:     true,
+		UseBudgetStyle: true,
+	})
+	assert.True(t, changed)
+	assert.Equal(t, &Thinking{Type: "enabled", BudgetTokens: 1024}, got.Thinking)
+	assert.Nil(t, got.OutputConfig)
 }

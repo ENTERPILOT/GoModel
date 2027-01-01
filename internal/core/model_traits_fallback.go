@@ -258,6 +258,10 @@ func inferFallbackTraits(providerType, modelID, explicitFamily, explicitOwner st
 		}
 	}
 
+	if pt == "groq" && ruleFamily != "gpt-oss" && (ruleFamily != "qwen" || !strings.Contains(bare, "qwen3")) {
+		traits.ThinkingMode = ThinkingUnsupported
+	}
+
 	if pt == "commandcode" && (strings.HasPrefix(bare, "claude-") || ruleFamily == "claude") {
 		traits.Flags |= TraitSupportsMessagesEndpoint
 	}
@@ -416,12 +420,16 @@ func compileGeminiFallback(traits *ModelRuntimeTraits, bare string) {
 	}
 	if strings.Contains(bare, "gemini-2.5") {
 		traits.ThinkingStyle = ThinkingStyleBudget
-		traits.DefaultEffortRank = 3
-		if strings.HasPrefix(bare, "gemini-2.5-pro") {
+		switch {
+		case bare == "gemini-2.5-flash-lite" || strings.HasPrefix(bare, "gemini-2.5-flash-lite-"):
+			traits.ThinkingMode = ThinkingOnDemand
+		case strings.HasPrefix(bare, "gemini-2.5-pro"):
 			traits.ThinkingMode = ThinkingAlwaysOn
+			traits.DefaultEffortRank = 3
 			traits.MinThinkingBudget = 128
-		} else {
+		default:
 			traits.ThinkingMode = ThinkingDefaultOn
+			traits.DefaultEffortRank = 3
 		}
 		return
 	}

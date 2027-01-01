@@ -90,7 +90,7 @@ func compatReasoningEffortWithKeep(traits core.ModelRuntimeTraits, effort, ceili
 		(strings.EqualFold(trimmed, "none") || strings.EqualFold(trimmed, "off")) {
 		return "", false
 	}
-	if traits.ThinkingStyle != core.ThinkingStyleLevel && traits.AcceptedEfforts == 0 && traits.ThinkingMode != core.ThinkingAlwaysOn {
+	if traits.ThinkingStyle != core.ThinkingStyleLevel && traits.AcceptedEfforts == 0 && traits.ThinkingMode != core.ThinkingAlwaysOn && strings.TrimSpace(ceiling) == "" {
 		return trimmed, true
 	}
 	return traits.ClampEffortWithinCeiling(trimmed, ceiling)

@@ -1132,6 +1132,13 @@ func thinkingConfigForTraits(traits core.ModelRuntimeTraits, effort, ceiling str
 	}
 	effort = strings.ToLower(strings.TrimSpace(effort))
 	if traits.ThinkingStyle == core.ThinkingStyleBudget {
+		if traits.AcceptedEfforts != 0 && core.EffortRankIndex(effort) >= 0 && effort != "none" && effort != "off" {
+			mapped, keep := traits.ClampEffortWithinCeiling(effort, ceiling)
+			if !keep {
+				return nil
+			}
+			effort = mapped
+		}
 		if effort == "none" || effort == "off" {
 			switch traits.ThinkingMode {
 			case core.ThinkingOnDemand:
@@ -1141,13 +1148,6 @@ func thinkingConfigForTraits(traits core.ModelRuntimeTraits, effort, ceiling str
 			default:
 				return map[string]any{"thinkingBudget": 0}
 			}
-		}
-		if traits.AcceptedEfforts != 0 && core.EffortRankIndex(effort) >= 0 {
-			mapped, keep := traits.ClampEffortWithinCeiling(effort, ceiling)
-			if !keep {
-				return nil
-			}
-			effort = mapped
 		}
 		switch effort {
 		case "minimal", "low":
