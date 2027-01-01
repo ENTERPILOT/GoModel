@@ -296,9 +296,8 @@ func TestCreateAuthKeyAPIAccessNeedsGrantAccess(t *testing.T) {
 	}
 }
 
-// A managed key that administers a subtree hands out the admin group inside
-// it, and any entry that does not reach the provider account, whatever its
-// own list holds: there is no rule that its list must cover the new key's.
+// A credential that administers a subtree hands out the admin group inside it,
+// and entries within its own access that do not reach the provider account.
 func TestScopedCredentialSetsAPIAccessInItsSubtree(t *testing.T) {
 	now := time.Now().UTC()
 	store := newAuthKeyTestStore(authkeys.AuthKey{ID: "alpha-child", Name: "k", UserPath: scopeAlpha + "/svc", SecretHash: "hash", Enabled: true, CreatedAt: now, UpdatedAt: now})
@@ -390,4 +389,231 @@ func TestImportCannotMoveAKeyThatKeepsPrivilegedAPIAccess(t *testing.T) {
 			assert.Equal(t, tt.access, store.keys[key.ID].APIAccess)
 		})
 	}
+}
+
+func TestAuthKeyAPIAccessMustStayWithinCaller(t *testing.T) {
+	t.Run("create and import stay within caller api_access", func(t *testing.T) {
+		tests := []struct {
+			name       string
+			callerBody string
+			userPath   string
+			childExtra string
+			wantStatus int
+			wantCode   string
+		}{
+			{
+				name:       "admin-only key rejected for default standard",
+				callerBody: `{"name":"caller","api_access":["admin"]}`,
+				wantStatus: http.StatusForbidden,
+				wantCode:   codeAPIAccessOutOfScope,
+			},
+			{
+				name:       "admin-only key rejected for openai",
+				callerBody: `{"name":"caller","api_access":["admin"]}`,
+				childExtra: `,"api_access":["openai"]`,
+				wantStatus: http.StatusForbidden,
+				wantCode:   codeAPIAccessOutOfScope,
+			},
+			{
+				name:       "admin-only key rejected for mcp",
+				callerBody: `{"name":"caller","api_access":["admin"]}`,
+				childExtra: `,"api_access":["mcp"]`,
+				wantStatus: http.StatusForbidden,
+				wantCode:   codeAPIAccessOutOfScope,
+			},
+			{
+				name:       "admin-only key rejected for passthrough",
+				callerBody: `{"name":"caller","api_access":["admin"]}`,
+				childExtra: `,"api_access":["passthrough"]`,
+				wantStatus: http.StatusForbidden,
+				wantCode:   codeAPIAccessOutOfScope,
+			},
+			{
+				name:       "admin-only key creates admin-only key",
+				callerBody: `{"name":"caller","api_access":["admin"]}`,
+				childExtra: `,"api_access":["admin"]`,
+				wantStatus: http.StatusCreated,
+			},
+			{
+				name:       "openai+admin key creates openai key",
+				callerBody: `{"name":"caller","api_access":["openai","admin"]}`,
+				childExtra: `,"api_access":["openai"]`,
+				wantStatus: http.StatusCreated,
+			},
+			{
+				name:       "openai+admin key creates info key",
+				callerBody: `{"name":"caller","api_access":["openai","admin"]}`,
+				childExtra: `,"api_access":["info"]`,
+				wantStatus: http.StatusCreated,
+			},
+			{
+				name:       "openai+admin key creates openai endpoint pattern key",
+				callerBody: `{"name":"caller","api_access":["openai","admin"]}`,
+				childExtra: `,"api_access":["POST /v1/chat/completions"]`,
+				wantStatus: http.StatusCreated,
+			},
+			{
+				name:       "openai+admin key rejected for standard",
+				callerBody: `{"name":"caller","api_access":["openai","admin"]}`,
+				childExtra: `,"api_access":["standard"]`,
+				wantStatus: http.StatusForbidden,
+				wantCode:   codeAPIAccessOutOfScope,
+			},
+			{
+				name:       "openai+admin key rejected for anthropic",
+				callerBody: `{"name":"caller","api_access":["openai","admin"]}`,
+				childExtra: `,"api_access":["anthropic"]`,
+				wantStatus: http.StatusForbidden,
+				wantCode:   codeAPIAccessOutOfScope,
+			},
+			{
+				name:       "openai+admin key rejected for anthropic pattern",
+				callerBody: `{"name":"caller","api_access":["openai","admin"]}`,
+				childExtra: `,"api_access":["POST /v1/messages"]`,
+				wantStatus: http.StatusForbidden,
+				wantCode:   codeAPIAccessOutOfScope,
+			},
+			{
+				name:       "openai+admin key rejected for mcp",
+				callerBody: `{"name":"caller","api_access":["openai","admin"]}`,
+				childExtra: `,"api_access":["mcp"]`,
+				wantStatus: http.StatusForbidden,
+				wantCode:   codeAPIAccessOutOfScope,
+			},
+			{
+				name:       "global standard+admin key rejected for passthrough flag",
+				callerBody: `{"name":"caller","api_access":["standard","admin"]}`,
+				childExtra: `,"passthrough_access":true`,
+				wantStatus: http.StatusForbidden,
+				wantCode:   codeAPIAccessOutOfScope,
+			},
+			{
+				name:       "global standard+admin key rejected for passthrough pattern",
+				callerBody: `{"name":"caller","api_access":["standard","admin"]}`,
+				childExtra: `,"api_access":["` + seatEndpoint + `"]`,
+				wantStatus: http.StatusForbidden,
+				wantCode:   codeAPIAccessOutOfScope,
+			},
+			{
+				name:       "global standard+passthrough+admin key creates passthrough key",
+				callerBody: `{"name":"caller","api_access":["standard","passthrough","admin"]}`,
+				childExtra: `,"passthrough_access":true`,
+				wantStatus: http.StatusCreated,
+			},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name+"/create", func(t *testing.T) {
+				h := newAuthKeyHandler(t, newAuthKeyTestStore())
+				caller := createAuthKey(t, h, tt.callerBody)
+
+				c, rec := echotest.Post(t, "/admin/auth-keys", `{"name":"child"`+tt.childExtra+`}`)
+				asManagedKey(c, caller.ID, tt.userPath)
+				require.NoError(t, h.CreateAuthKey(c))
+				require.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
+				if tt.wantCode != "" {
+					assert.Equal(t, tt.wantCode, errorCode(t, rec))
+				}
+			})
+
+			t.Run(tt.name+"/import", func(t *testing.T) {
+				h := newAuthKeyHandler(t, newAuthKeyTestStore())
+				caller := createAuthKey(t, h, tt.callerBody)
+
+				importBody := `{"name":"child","imported_from":"litellm","secret_hash":"` + hexOf("sk-acc-"+tt.name) + `"` + tt.childExtra + `}`
+				c, rec := echotest.Post(t, "/admin/auth-keys/import", importBody)
+				asManagedKey(c, caller.ID, tt.userPath)
+				require.NoError(t, h.ImportAuthKey(c))
+				require.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
+				if tt.wantCode != "" {
+					assert.Equal(t, tt.wantCode, errorCode(t, rec))
+				}
+			})
+		}
+	})
+
+	t.Run("restricted caller can revoke broader entries on child key but cannot re-grant them", func(t *testing.T) {
+		h := newAuthKeyHandler(t, newAuthKeyTestStore())
+		caller := createAuthKey(t, h, `{"name":"caller","user_path":"/team/a","api_access":["openai","admin"]}`)
+		child := createAuthKey(t, h, `{"name":"child","user_path":"/team/a/svc","api_access":["openai","mcp"]}`)
+
+		updateAsCaller := func(body string) *httptest.ResponseRecorder {
+			c, rec := echotest.Request(t, http.MethodPut, "/admin/auth-keys/"+child.ID+"/api-access", body, echotest.WithPathValue("id", child.ID))
+			asManagedKey(c, caller.ID, "/team/a")
+			require.NoError(t, h.UpdateAuthKeyAPIAccess(c))
+			return rec
+		}
+
+		// Keeping existing mcp while adding admin (which caller holds) is allowed.
+		rec := updateAsCaller(`{"api_access":["openai","mcp","admin"]}`)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Equal(t, []string{"openai", "mcp", "admin"}, echotest.Decode[authkeys.View](t, rec).APIAccess)
+
+		// Revoking mcp and admin down to openai is allowed.
+		rec = updateAsCaller(`{"api_access":["openai"]}`)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Equal(t, []string{"openai"}, echotest.Decode[authkeys.View](t, rec).APIAccess)
+
+		// Adding mcp back now fails because neither caller nor before holds mcp.
+		rec = updateAsCaller(`{"api_access":["openai","mcp"]}`)
+		require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+		assert.Equal(t, codeAPIAccessOutOfScope, errorCode(t, rec))
+
+		// Resetting to standard fails because caller only holds openai+admin.
+		rec = updateAsCaller(`{"api_access":[]}`)
+		require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+		assert.Equal(t, codeAPIAccessOutOfScope, errorCode(t, rec))
+	})
+
+	t.Run("global standard+admin key cannot grant passthrough via update or flag endpoint", func(t *testing.T) {
+		h := newAuthKeyHandler(t, newAuthKeyTestStore())
+		noPassthroughAdmin := createAuthKey(t, h, `{"name":"admin-no-pt","api_access":["standard","admin"]}`)
+		fullAdmin := createAuthKey(t, h, `{"name":"admin-full","api_access":["standard","passthrough","admin"]}`)
+		target := createAuthKey(t, h, `{"name":"target","api_access":["standard"]}`)
+
+		c, rec := echotest.Request(t, http.MethodPut, "/admin/auth-keys/"+target.ID+"/api-access", `{"api_access":["standard","passthrough"]}`, echotest.WithPathValue("id", target.ID))
+		asManagedKey(c, noPassthroughAdmin.ID, "")
+		require.NoError(t, h.UpdateAuthKeyAPIAccess(c))
+		require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+		assert.Equal(t, codeAPIAccessOutOfScope, errorCode(t, rec))
+
+		c, rec = echotest.Request(t, http.MethodPut, "/admin/auth-keys/"+target.ID+"/passthrough-access", `{"passthrough_access":true}`, echotest.WithPathValue("id", target.ID))
+		asManagedKey(c, noPassthroughAdmin.ID, "")
+		require.NoError(t, h.UpdateAuthKeyPassthroughAccess(c))
+		require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+		assert.Equal(t, codeAPIAccessOutOfScope, errorCode(t, rec))
+
+		// Full admin key with passthrough can grant passthrough.
+		c, rec = echotest.Request(t, http.MethodPut, "/admin/auth-keys/"+target.ID+"/passthrough-access", `{"passthrough_access":true}`, echotest.WithPathValue("id", target.ID))
+		asManagedKey(c, fullAdmin.ID, "")
+		require.NoError(t, h.UpdateAuthKeyPassthroughAccess(c))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.True(t, echotest.Decode[authkeys.View](t, rec).PassthroughAccess)
+
+		// Admin without passthrough can still revoke passthrough.
+		c, rec = echotest.Request(t, http.MethodPut, "/admin/auth-keys/"+target.ID+"/passthrough-access", `{"passthrough_access":false}`, echotest.WithPathValue("id", target.ID))
+		asManagedKey(c, noPassthroughAdmin.ID, "")
+		require.NoError(t, h.UpdateAuthKeyPassthroughAccess(c))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.False(t, echotest.Decode[authkeys.View](t, rec).PassthroughAccess)
+	})
+
+	t.Run("admin-only key cannot re-import an existing standard key to move its user_path", func(t *testing.T) {
+		store := newAuthKeyTestStore()
+		h := newAuthKeyHandler(t, store)
+		adminOnly := createAuthKey(t, h, `{"name":"admin-only","api_access":["admin"]}`)
+		hash := hexOf("sk-existing-standard")
+
+		c, rec := echotest.Post(t, "/admin/auth-keys/import", `{"name":"k","user_path":"/team/alpha","imported_from":"litellm","secret_hash":"`+hash+`","api_access":["standard"]}`)
+		require.NoError(t, h.ImportAuthKey(c))
+		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+		existing := echotest.Decode[authkeys.View](t, rec)
+
+		c, rec = echotest.Post(t, "/admin/auth-keys/import", `{"name":"k","user_path":"/","imported_from":"litellm","secret_hash":"`+hash+`","api_access":["admin"]}`)
+		asManagedKey(c, adminOnly.ID, "")
+		require.NoError(t, h.ImportAuthKey(c))
+		require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+		assert.Equal(t, codeAPIAccessOutOfScope, errorCode(t, rec))
+		assert.Equal(t, "/team/alpha", store.keys[existing.ID].UserPath)
+	})
 }

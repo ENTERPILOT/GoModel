@@ -3,7 +3,9 @@ package core
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sync/atomic"
+	"time"
 )
 
 // contextKey is a custom type for context keys to avoid collisions.
@@ -20,6 +22,10 @@ const (
 	workflowKey contextKey = "workflow"
 	// authKeyIDKey stores the internal managed auth key id for the request.
 	authKeyIDKey contextKey = "auth-key-id"
+	// authKeyAPIAccessKey stores the managed auth key's API access list.
+	authKeyAPIAccessKey contextKey = "auth-key-api-access"
+	// authKeyExpiresAtKey stores the managed auth key's expiration deadline.
+	authKeyExpiresAtKey contextKey = "auth-key-expires-at"
 	// effectiveUserPathKey stores a request-scoped user path override applied
 	// after ingress capture, for example from a managed auth key.
 	effectiveUserPathKey contextKey = "effective-user-path"
@@ -236,6 +242,45 @@ func GetAuthKeyID(ctx context.Context) string {
 		}
 	}
 	return ""
+}
+
+// WithAuthKeyAPIAccess returns a new context carrying the managed auth key's
+// API access list.
+func WithAuthKeyAPIAccess(ctx context.Context, access []string) context.Context {
+	return context.WithValue(ctx, authKeyAPIAccessKey, slices.Clone(access))
+}
+
+// WithoutAuthKeyAPIAccess clears any managed auth key API access list on ctx.
+func WithoutAuthKeyAPIAccess(ctx context.Context) context.Context {
+	return context.WithValue(ctx, authKeyAPIAccessKey, nil)
+}
+
+// GetAuthKeyAPIAccess retrieves the managed auth key's API access list from
+// ctx. ok is false when none is set.
+func GetAuthKeyAPIAccess(ctx context.Context) (access []string, ok bool) {
+	access, ok = ctx.Value(authKeyAPIAccessKey).([]string)
+	return access, ok
+}
+
+// WithAuthKeyExpiresAt returns a new context carrying the managed auth key's
+// expiration deadline, or clearing it when expiresAt is nil.
+func WithAuthKeyExpiresAt(ctx context.Context, expiresAt *time.Time) context.Context {
+	if expiresAt == nil {
+		return context.WithValue(ctx, authKeyExpiresAtKey, (*time.Time)(nil))
+	}
+	copied := expiresAt.UTC()
+	return context.WithValue(ctx, authKeyExpiresAtKey, &copied)
+}
+
+// GetAuthKeyExpiresAt retrieves the managed auth key's expiration deadline
+// from ctx, or nil when the credential does not expire.
+func GetAuthKeyExpiresAt(ctx context.Context) *time.Time {
+	expiresAt, _ := ctx.Value(authKeyExpiresAtKey).(*time.Time)
+	if expiresAt == nil {
+		return nil
+	}
+	copied := *expiresAt
+	return &copied
 }
 
 // WithCredentialAllowedModels returns a new context carrying the model

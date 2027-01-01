@@ -152,11 +152,17 @@ func (h *Handler) CreateAuthKey(c *echo.Context) error {
 	if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 		return handleError(c, err)
 	}
+	if err := h.requireExpiresAtWithinCaller(c, req.ExpiresAt); err != nil {
+		return handleError(c, err)
+	}
 	access, err := req.apiAccess()
 	if err != nil {
 		return handleError(c, err)
 	}
 	if err := requireAPIAccessGrant(c, userPath, nil, access); err != nil {
+		return handleError(c, err)
+	}
+	if err := h.requireAPIAccessWithinCaller(c, nil, access); err != nil {
 		return handleError(c, err)
 	}
 
@@ -212,12 +218,18 @@ func (h *Handler) CreateAuthKey(c *echo.Context) error {
 		if scopeErr := h.requireAllowedModelsWithinCaller(c, approvedModels); scopeErr != nil {
 			return handleError(c, scopeErr)
 		}
+		if expErr := h.requireExpiresAtWithinCaller(c, approved.ExpiresAt); expErr != nil {
+			return handleError(c, expErr)
+		}
 		approvedAccess, accessErr := authkeys.NormalizeAPIAccess(approved.APIAccess)
 		if accessErr != nil {
 			return handleError(c, authKeyWriteError(accessErr))
 		}
 		if grantErr := requireAPIAccessGrant(c, approvedPath, nil, approvedAccess); grantErr != nil {
 			return handleError(c, grantErr)
+		}
+		if accessScopeErr := h.requireAPIAccessWithinCaller(c, nil, approvedAccess); accessScopeErr != nil {
+			return handleError(c, accessScopeErr)
 		}
 		keyReq = ext.KeyRequest{
 			Name:          approved.Name,
@@ -292,13 +304,18 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 	}
 	// A disabled import only deactivates an existing key, which any key may
 	// do, itself included. Any other import creates or rewrites a key: it
-	// must stay within the caller's models and the API access it may hand
-	// out.
+	// must stay within the caller's models, expiration, and API access.
 	if req.Enabled == nil || *req.Enabled {
 		if err := h.requireAllowedModelsWithinCaller(c, allowedModels); err != nil {
 			return handleError(c, err)
 		}
+		if err := h.requireExpiresAtWithinCaller(c, req.ExpiresAt); err != nil {
+			return handleError(c, err)
+		}
 		if err := requireAPIAccessGrant(c, req.UserPath, nil, access); err != nil {
+			return handleError(c, err)
+		}
+		if err := h.requireAPIAccessWithinCaller(c, nil, access); err != nil {
 			return handleError(c, err)
 		}
 	}
@@ -312,7 +329,10 @@ func (h *Handler) ImportAuthKey(c *echo.Context) error {
 	var refused error
 	authorizeUpdate := func(existing authkeys.AuthKey) error {
 		if refused = requireNotOwnAuthKey(c, existing.ID); refused == nil {
-			refused = requireAPIAccessGrant(c, req.UserPath, nil, slices.Concat(access, existing.APIAccess))
+			combined := slices.Concat(access, existing.APIAccess)
+			if refused = requireAPIAccessGrant(c, req.UserPath, nil, combined); refused == nil {
+				refused = h.requireAPIAccessWithinCaller(c, nil, combined)
+			}
 		}
 		return refused
 	}
@@ -494,7 +514,10 @@ func (h *Handler) UpdateAuthKeyAPIAccess(c *echo.Context) error {
 			if req.ExpectedAPIAccess != nil && !slices.Equal(key.APIAccess, *req.ExpectedAPIAccess) {
 				return authkeys.ErrAPIAccessChanged
 			}
-			return requireAPIAccessGrant(c, key.UserPath, key.APIAccess, access)
+			if err := requireAPIAccessGrant(c, key.UserPath, key.APIAccess, access); err != nil {
+				return err
+			}
+			return h.requireAPIAccessWithinCaller(c, key.APIAccess, access)
 		})
 	})
 }
@@ -514,7 +537,16 @@ func (h *Handler) UpdateAuthKeyDashboardAccess(c *echo.Context) error {
 		if req.DashboardAccess == nil {
 			return nil, validation.NewError("dashboard_access is required", nil)
 		}
-		return h.authKeys.UpdateDashboardAccess(ctx, id, *req.DashboardAccess, authKeyInScope(c))
+		inScope := authKeyInScope(c)
+		return h.authKeys.UpdateDashboardAccess(ctx, id, *req.DashboardAccess, func(key authkeys.AuthKey) error {
+			if err := inScope(key); err != nil {
+				return err
+			}
+			if *req.DashboardAccess {
+				return h.requireAPIAccessWithinCaller(c, nil, []string{string(apiaccess.Admin)})
+			}
+			return nil
+		})
 	})
 }
 
@@ -537,7 +569,16 @@ func (h *Handler) UpdateAuthKeyPassthroughAccess(c *echo.Context) error {
 		if err := requirePassthroughGrantScope(c, *req.PassthroughAccess); err != nil {
 			return nil, err
 		}
-		return h.authKeys.UpdatePassthroughAccess(ctx, id, *req.PassthroughAccess, authKeyInScope(c))
+		inScope := authKeyInScope(c)
+		return h.authKeys.UpdatePassthroughAccess(ctx, id, *req.PassthroughAccess, func(key authkeys.AuthKey) error {
+			if err := inScope(key); err != nil {
+				return err
+			}
+			if *req.PassthroughAccess {
+				return h.requireAPIAccessWithinCaller(c, nil, []string{string(apiaccess.Passthrough)})
+			}
+			return nil
+		})
 	})
 }
 
@@ -605,6 +646,68 @@ func (h *Handler) requireAllowedModelsWithinCaller(c *echo.Context, allowedModel
 func allowedModelsOutOfScopeError() error {
 	return core.NewPermissionError("allowed_models must not permit models outside the credential's own allowed models").
 		WithCode(codeAllowedModelsOutOfScope)
+}
+
+// requireExpiresAtWithinCaller keeps a managed key with an expiration deadline
+// from minting or importing keys that never expire or outlive its own deadline.
+func (h *Handler) requireExpiresAtWithinCaller(c *echo.Context, expiresAt *time.Time) error {
+	ctx := c.Request().Context()
+	callerID := core.GetAuthKeyID(ctx)
+	if callerID == "" {
+		return nil
+	}
+	limit := core.GetAuthKeyExpiresAt(ctx)
+	if h.authKeys != nil {
+		if caller, err := h.authKeys.View(callerID); err == nil && caller.ExpiresAt != nil {
+			if limit == nil || caller.ExpiresAt.Before(*limit) {
+				limit = caller.ExpiresAt
+			}
+		}
+	}
+	if limit == nil {
+		return nil
+	}
+	maxExpiresAt := limit.UTC().Truncate(time.Second)
+	if expiresAt == nil || expiresAt.UTC().Truncate(time.Second).After(maxExpiresAt) {
+		return authKeyExpirationOutOfScopeError(maxExpiresAt)
+	}
+	return nil
+}
+
+func authKeyExpirationOutOfScopeError(maxExpiresAt time.Time) error {
+	return core.NewPermissionError(
+		fmt.Sprintf("expires_at must be set and must not exceed the credential's own expiration (%s)", maxExpiresAt.Format(time.RFC3339)),
+	).WithCode(codeAuthKeyExpirationOutOfScope)
+}
+
+// requireAPIAccessWithinCaller keeps a managed key from granting API access
+// entries outside its own API access. On updates, entries already held on
+// before may be kept or narrowed even when the caller itself does not hold
+// them, so a restricted admin key can still revoke broader entries.
+func (h *Handler) requireAPIAccessWithinCaller(c *echo.Context, before, after []string) error {
+	ctx := c.Request().Context()
+	callerID := core.GetAuthKeyID(ctx)
+	if callerID == "" {
+		return nil
+	}
+	if ctxAccess, ok := core.GetAuthKeyAPIAccess(ctx); ok {
+		if !apiaccess.Covers(slices.Concat(ctxAccess, before), after) {
+			return apiAccessOutOfScopeError()
+		}
+	}
+	if h.authKeys != nil {
+		if caller, err := h.authKeys.View(callerID); err == nil {
+			if !apiaccess.Covers(slices.Concat(caller.APIAccess, before), after) {
+				return apiAccessOutOfScopeError()
+			}
+		}
+	}
+	return nil
+}
+
+func apiAccessOutOfScopeError() error {
+	return core.NewPermissionError("api_access must not grant endpoints outside the credential's own api_access").
+		WithCode(codeAPIAccessOutOfScope)
 }
 
 // requireNotOwnAuthKey stops a managed key from changing its own name,

@@ -38,6 +38,9 @@ type AuthenticationResult struct {
 	// APIAccess lists the endpoints the key may call, as apiaccess entries.
 	// A result without entries may call none.
 	APIAccess []string
+	// ExpiresAt is the key's expiration deadline, or nil when it does not
+	// expire.
+	ExpiresAt *time.Time
 }
 
 // Service keeps managed auth keys cached in memory for request authentication.
@@ -868,12 +871,18 @@ func authenticateKey(key AuthKey, now time.Time) (AuthenticationResult, error) {
 	if strings.TrimSpace(key.ID) == "" {
 		return AuthenticationResult{}, ErrInvalidToken
 	}
+	var expiresAt *time.Time
+	if key.ExpiresAt != nil {
+		copied := key.ExpiresAt.UTC()
+		expiresAt = &copied
+	}
 	return AuthenticationResult{
 		ID:            key.ID,
 		UserPath:      strings.TrimSpace(key.UserPath),
 		Labels:        key.Labels,
 		AllowedModels: key.AllowedModels,
 		APIAccess:     key.effective().APIAccess,
+		ExpiresAt:     expiresAt,
 	}, nil
 }
 

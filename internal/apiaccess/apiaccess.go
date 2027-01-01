@@ -6,6 +6,7 @@ package apiaccess
 
 import (
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -147,6 +148,48 @@ func Privileged(entry string) bool {
 	return entry == string(Admin) || ReachesPassthrough(entry)
 }
 
+// Covers reports whether caller grants every route and group capability that
+// target grants.
+func Covers(caller, target []string) bool {
+	for _, entry := range target {
+		if !coversEntry(caller, entry) {
+			return false
+		}
+	}
+	return true
+}
+
+func coversEntry(caller []string, target string) bool {
+	if slices.Contains(entryNames, target) {
+		if target == Standard {
+			return slices.Contains(caller, Standard)
+		}
+		return coversGroup(caller, Group(target))
+	}
+	if _, segments, ok := parseValidPattern(target); ok {
+		if slices.ContainsFunc(caller, func(entry string) bool { return patternCovers(entry, target) }) {
+			return true
+		}
+		groups, ok := patternGroups(segments)
+		if !ok {
+			return false
+		}
+		for _, group := range groups {
+			if !coversGroup(caller, group) {
+				return false
+			}
+		}
+		return true
+	}
+	return slices.Contains(caller, target)
+}
+
+func coversGroup(caller []string, group Group) bool {
+	return slices.ContainsFunc(caller, func(entry string) bool {
+		return covers(entry, group)
+	})
+}
+
 // ReachesPassthrough reports whether entry opens a passthrough route: the
 // Passthrough group, or a pattern under /p.
 func ReachesPassthrough(entry string) bool {
@@ -154,7 +197,12 @@ func ReachesPassthrough(entry string) bool {
 		return true
 	}
 	_, path := splitPattern(entry)
-	return path == "/p" || strings.HasPrefix(path, "/p/")
+	if !strings.HasPrefix(path, "/") {
+		return false
+	}
+	first, _, _ := strings.Cut(path[1:], "/")
+	decoded, err := url.PathUnescape(first)
+	return err == nil && decoded == "p"
 }
 
 // PrivilegedChange returns the privileged entries after holds that before
