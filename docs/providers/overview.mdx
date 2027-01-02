@@ -287,9 +287,12 @@ support, not every individual model capability exposed by an upstream provider.
   for US inference) and discovers the models exposed to the active API key from
   `/v1/models`. Chat completions and embeddings (`green-embedding`,
   `qwen3-embedding-8b`) are forwarded directly, and `/v1/responses` requests
-  are translated to chat completions. Set `GREENPT_MODELS` (or `models` in
-  `config.yaml`) to restrict the catalog to explicit chat and embedding IDs and
-  keep non-chat models such as rerankers out of chat routing. Passthrough
+  are translated to chat completions. With the default `allowlist`
+  [models mode](/advanced/config-yaml#models-modes), `GREENPT_MODELS` (or
+  `models` in `config.yaml`) restricts the catalog to the chat and embedding IDs
+  you list and keeps non-chat models such as rerankers out of chat routing;
+  `merge` keeps the discovered rerankers, and `fallback` uses the list only when
+  discovery fails. Passthrough
   requires operator opt-in by adding `greenpt` to
   `ENABLED_PASSTHROUGH_PROVIDERS`.
 - **TrustedRouter** — defaults to `https://api.trustedrouter.com/v1` and

@@ -2,6 +2,9 @@
 package greenpt
 
 import (
+	"context"
+	"strings"
+
 	"github.com/enterpilot/gomodel/internal/core"
 	"github.com/enterpilot/gomodel/internal/providers"
 	"github.com/enterpilot/gomodel/internal/providers/openai"
@@ -36,4 +39,31 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 		ProviderName: "greenpt",
 		BaseURL:      providers.ResolveBaseURL(cfg.BaseURL, defaultBaseURL),
 	})}
+}
+
+// ListModels marks each discovered model's mode. GreenPT's /models entries
+// carry no type, so the name decides: embedding and rerank models are told
+// apart by name, and every other model is served through chat completions.
+func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error) {
+	list, err := p.ChatCompatible.ListModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list.Data {
+		model := &list.Data[i]
+		id := strings.ToLower(model.ID)
+		modes := []string{"chat"}
+		switch {
+		case strings.Contains(id, "rerank"):
+			modes = []string{"rerank"}
+		case strings.Contains(id, "embed"):
+			modes = []string{"embedding"}
+		}
+		if model.Metadata == nil {
+			model.Metadata = &core.ModelMetadata{}
+		}
+		model.Metadata.Modes = modes
+		model.Metadata.Categories = core.CategoriesForModes(modes)
+	}
+	return list, nil
 }

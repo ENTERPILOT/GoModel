@@ -135,3 +135,25 @@ func TestDiscoveryRespectsCredentialsAndAllowlist(t *testing.T) {
 		assert.Equal(t, "green-embedding", embReq.JSON(t)["model"])
 	})
 }
+
+func TestListModelsMarksChatEmbeddingAndRerankModes(t *testing.T) {
+	server, _ := providertest.JSONServer(t, http.StatusOK, `{"object":"list","data":[`+
+		`{"id":"deepseek-v4.1-flash-1214","object":"model","created":0,"owned_by":"deepseek"},`+
+		`{"id":"qwen3-embedding-8b","object":"model","created":0,"owned_by":"greenpt"},`+
+		`{"id":"green-rerank","object":"model","created":0,"owned_by":"greenpt"}`+
+		`]}`)
+	provider := New(providers.ProviderConfig{APIKey: "key", BaseURL: server.URL + "/v1"}, providers.ProviderOptions{HTTPClient: server.Client()})
+
+	list, err := provider.ListModels(t.Context())
+	require.NoError(t, err)
+	modes := map[string][]string{}
+	for _, model := range list.Data {
+		require.NotNil(t, model.Metadata, model.ID)
+		modes[model.ID] = model.Metadata.Modes
+	}
+	assert.Equal(t, map[string][]string{
+		"deepseek-v4.1-flash-1214": {"chat"},
+		"qwen3-embedding-8b":       {"embedding"},
+		"green-rerank":             {"rerank"},
+	}, modes)
+}
