@@ -75,6 +75,12 @@ export const MCP_SERVER_PRESETS = Object.freeze([
     url: "https://cmem.ai/api/mcp",
     auth: [MCP_AUTH_OAUTH],
   },
+  {
+    id: "mint",
+    name: "Mint",
+    url: "https://mcp.mint.gg/mcp",
+    auth: [MCP_AUTH_OAUTH],
+  },
 ]);
 
 export function mcpPresetById(id) {

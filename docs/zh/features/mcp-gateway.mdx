@@ -262,7 +262,7 @@ mcp:
 
 部分 MCP 服务器（Notion、Linear、GitHub、Sentry 等）需要交互式 OAuth 登录，而不是静态 Token。GoModel 为每个服务器单独登录一次，网关的所有客户端共享该登录。在控制台中操作：
 
-1. 点击**添加 MCP 服务器**，在**服务器**中选择服务：Linear、Notion、GitHub、Sentry、Stripe、Supabase、Vercel、Hugging Face 或 Claude-Mem。URL 会自动填写。
+1. 点击**添加 MCP 服务器**，在**服务器**中选择服务：Linear、Notion、GitHub、Sentry、Stripe、Supabase、Vercel、Hugging Face、Claude-Mem 或 Mint。URL 会自动填写。
 2. 选择连接方式：
    - **使用 ... 登录**：点击**保存并登录**，然后在服务的登录页面授权访问。您会回到 **MCP Servers** 页面，服务器会使用新的 Token 重新连接。
    - **API 密钥或令牌**（如果服务提供）：粘贴密钥并保存。服务器会使用该密钥重新连接，无需登录页面。Hugging Face 提供此选项或**无需认证**。
