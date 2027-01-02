@@ -2,6 +2,8 @@
   import Icon from "$lib/components/atoms/Icon.svelte";
   import GoModelLogo from "$lib/components/atoms/GoModelLogo.svelte";
   import ThemeToggle from "./ThemeToggle.svelte";
+  import QuickLinks from "./QuickLinks.svelte";
+  import { hasActiveLicense } from "./quickLinks.js";
   import { router } from "$lib/stores/router.svelte.js";
   import { sidebar } from "$lib/stores/ui.svelte.js";
   import { auth } from "$lib/stores/auth.svelte.js";
@@ -169,7 +171,10 @@
     {/each}
   </nav>
   <div class="sidebar-footer">
-    <ThemeToggle compact={sidebar.collapsed} />
+    <div class="sidebar-footer-controls">
+      <ThemeToggle compact={sidebar.collapsed} />
+      <QuickLinks compact={sidebar.collapsed} licensed={hasActiveLicense(license)} />
+    </div>
     {#if access.scoped}
       <div
         class="access-scope"
@@ -433,6 +438,19 @@
     border-top: 1px solid var(--border);
   }
 
+.sidebar-footer-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    row-gap: 8px;
+    column-gap: 6px;
+  }
+
+.sidebar-footer-controls:not(:last-child) {
+    margin-bottom: 10px;
+  }
+
 .api-key-section {
     display: grid;
     gap: 8px;
@@ -569,6 +587,11 @@
     padding: 8px;
   }
 
+.sidebar.sidebar-collapsed .sidebar-footer-controls {
+    justify-content: center;
+    margin-bottom: 0;
+  }
+
 .sidebar.sidebar-collapsed .sidebar-footer .api-key-section {
     display: none;
   }
@@ -620,6 +643,12 @@
           display: grid;
           gap: 8px;
           padding: 8px;
+        }
+
+  .sidebar-footer-controls,
+  .sidebar-footer-controls:not(:last-child) {
+          justify-content: center;
+          margin-bottom: 0;
         }
 
   .sidebar-footer .api-key-section {

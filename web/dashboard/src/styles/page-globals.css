@@ -214,7 +214,8 @@
     flex: 0 0 15px;
   }
 
-.theme-icon {
+.theme-icon,
+.quick-link-icon {
     width: 14px;
     height: 14px;
     flex: 0 0 14px;

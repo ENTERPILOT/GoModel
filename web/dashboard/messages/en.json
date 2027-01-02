@@ -1435,6 +1435,11 @@
     }
   ],
   "sidebar_license_expired": "License expired on {date}",
+  "sidebar_quick_links_label": "Quick links",
+  "sidebar_quick_link_docs": "Documentation",
+  "sidebar_quick_link_github": "GitHub issues & feedback",
+  "sidebar_quick_link_discord": "Discord community",
+  "sidebar_quick_link_pro": "GoModel Pro",
   "access_scope_path_outside": "User path must be {root} or one of its descendants.",
   "access_scope_path_below": "User path must be below {root}; {root} itself is set by an administrator of a wider scope.",
   "access_request_bodies_denied": "Your role does not include request bodies for this entry, so its request and response content is not shown.",
