@@ -287,6 +287,37 @@ func TestDecisions_MissingOrMismatchedAnswerBecomesRefusal(t *testing.T) {
 	assert.Contains(t, string(got), `{"name":"q2","type":"refusal"}`)
 }
 
+func TestDecisions_ChoiceAnswerWithoutChoiceBecomesRefusal(t *testing.T) {
+	server, _ := providertest.JSONServer(t, http.StatusOK, `{
+		"answers": {
+			"missing": {"type": "choice"},
+			"null": {"type": "choice", "choice": null},
+			"empty": {"type": "choice", "choice": ""}
+		},
+		"usage": {"inputTokens": 10, "outputTokens": 0}
+	}`)
+	provider := New(providers.ProviderConfig{APIKey: "prime-key", BaseURL: server.URL + "/api/v1"}, providers.ProviderOptions{}).(*Provider)
+
+	resp, err := decide(t, provider, `{
+		"model": "cloudflare/clef",
+		"input": "hello",
+		"questions": [
+			{"type": "choice", "name": "missing", "instructions": "Pick", "choices": [{"value": ""}, {"value": "a"}]},
+			{"type": "choice", "name": "null", "instructions": "Pick", "choices": [{"value": ""}, {"value": "a"}]},
+			{"type": "choice", "name": "empty", "instructions": "Pick", "choices": [{"value": ""}, {"value": "a"}]}
+		]
+	}`, nil)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	got, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Contains(t, string(got), `{"name":"missing","type":"refusal"}`)
+	assert.Contains(t, string(got), `{"name":"null","type":"refusal"}`)
+	// An explicit empty string is a real answer when "" is one of the options.
+	assert.Contains(t, string(got), `"name":"empty","type":"choice","choice":""`)
+}
+
 func TestDecisions_OmitsConfidenceAndProbabilitiesPrimeDidNotSend(t *testing.T) {
 	server, _ := providertest.JSONServer(t, http.StatusOK, `{
 		"answers": {

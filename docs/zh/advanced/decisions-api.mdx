@@ -19,7 +19,7 @@ keywords: ["Decisions", "decisions API", "决策 API", "gpt-6-luna", "predicate"
 | `openrouter` | 其 System One 决策模型（`openrouter/typesafe/jev-1.13`、`openrouter/~typesafe/jev-latest`、Kev），以相同方式转换；仅支持文本。OpenRouter 的聊天模型不会响应该 API |
 | `azure` | `gpt-6-luna` 部署以原生方式发送到 Foundry 的 `/openai/v1/decisions`；Microsoft-Decision-1 部署通过 Foundry 的 System One 端点，按与 `jev` 相同的方式转换，仅支持文本和 JSON |
 | `gemini` | 其决策模型（`gemini/gemini-decision-1`）通过 [Gemini 的 Decisions API](/zh/advanced/gemini-api#decisions)，双向转换；支持文本和图像，内联或链接均可。Gemini 的聊天模型不会响应该 API |
-| `primeintellect` | 其决策模型通过 Prime Intellect 的 `/api/v1/evaluations` 端点作答，双向转换（`predicate` 转为 `boolean`，保留 `choice` 和 `score`）；视觉决策模型支持内联图像（每个请求最多 4 个 base64 data URL，单张不超过 4 MiB，总计不超过 8 MiB；GoModel 会在发送前检查）。Prime Intellect 的聊天模型不会响应该 API。Prime Intellect 未返回 `confidence` 和 `probabilities` 时，答案中省略这两个字段。 |
+| `primeintellect` | 其决策模型通过 Prime Intellect 的 `/api/v1/evaluations` 端点作答，双向转换（`predicate` 转为 `boolean`，保留 `choice` 和 `score`）；视觉决策模型支持内联图像（每个请求最多 4 个 base64 data URL，单张不超过 4 MiB，总计不超过 8 MiB；GoModel 会在发送前检查；base64 编码会使图像增大约三分之一，因此接近 8 MiB 总量的请求需要将 `BODY_SIZE_LIMIT` 调高到默认的 10 MiB 以上）。Prime Intellect 的聊天模型不会响应该 API。Prime Intellect 未返回 `confidence` 和 `probabilities` 时，答案中省略这两个字段。 |
 
 无论哪种方式，回答都采用 OpenAI 的格式，因此 OpenAI SDK 无需修改即可使用。
 

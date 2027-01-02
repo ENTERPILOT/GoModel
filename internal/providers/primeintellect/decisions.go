@@ -415,7 +415,7 @@ type evaluationAnswer struct {
 type evaluationQuestionAnswer struct {
 	Type          string             `json:"type"`
 	Probability   *float64           `json:"probability"`
-	Choice        string             `json:"choice"`
+	Choice        *string            `json:"choice"`
 	Score         *float64           `json:"score"`
 	Confidence    *float64           `json:"confidence"`
 	Probabilities map[string]float64 `json:"probabilities"`
@@ -520,8 +520,8 @@ func (p *evaluationPlan) answerFor(index int, q decisionQuestion, raw json.RawMe
 	switch {
 	case q.Type == "predicate" && a.Type == "boolean" && a.Probability != nil:
 		return predicateAnswer{Name: q.Name, Type: "predicate", Probability: *a.Probability}
-	case q.Type == "choice" && a.Type == "choice":
-		chosen, ok := p.choiceKeys[index][a.Choice]
+	case q.Type == "choice" && a.Type == "choice" && a.Choice != nil:
+		chosen, ok := p.choiceKeys[index][*a.Choice]
 		if !ok {
 			return refusal
 		}
