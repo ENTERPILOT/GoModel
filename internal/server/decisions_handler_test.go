@@ -728,6 +728,15 @@ func TestDecisions_PrimeIntellectRoutesDecisionModelsAndRejectsChatAndImageLinks
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), "does not read images")
 
+	// A link to a text-only decision model is not told to send the image inline,
+	// which that model could not read either.
+	textOnlyLinkBody := `{"model":"primeintellect/typesafe-ai/jev","input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/a.png"}]}],"questions":` + decisionQuestions + `}`
+	c, rec = echotest.Post(t, "/v1/decisions", textOnlyLinkBody)
+	require.NoError(t, handler.Decisions(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "does not read images")
+	assert.NotContains(t, rec.Body.String(), "base64 data URL")
+
 	// Chat model on primeintellect is rejected.
 	c, rec = echotest.Post(t, "/v1/decisions", decisionBody("primeintellect/PrimeIntellect/INTELLECT-4"))
 	require.NoError(t, handler.Decisions(c))

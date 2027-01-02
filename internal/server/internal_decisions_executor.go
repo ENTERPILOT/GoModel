@@ -105,7 +105,7 @@ func (e *InternalDecisionsExecutor) Decide(ctx context.Context, body []byte) (an
 	if !s.readsImages(resolution.ResolvedSelector, resolution.ProviderType, images) {
 		promoted, ok := s.imageReadingFailover(ctx, router, workflow, images)
 		if !ok {
-			return nil, unreadableImagesError(resolution, images)
+			return nil, unreadableImagesError(resolution, images, s.readsImages(resolution.ResolvedSelector, resolution.ProviderType, decisionImages{any: true}))
 		}
 		workflow = promoted
 	}

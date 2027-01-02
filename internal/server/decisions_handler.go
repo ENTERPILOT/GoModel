@@ -88,7 +88,7 @@ func (s *translatedInferenceService) serveDecisions(c *echo.Context) error {
 	if !s.readsImages(resolution.ResolvedSelector, resolution.ProviderType, images) {
 		promoted, ok := s.imageReadingFailover(c.Request().Context(), router, workflow, images)
 		if !ok {
-			return handleError(c, unreadableImagesError(resolution, images))
+			return handleError(c, unreadableImagesError(resolution, images, s.readsImages(resolution.ResolvedSelector, resolution.ProviderType, decisionImages{any: true})))
 		}
 		workflow = promoted
 		storeWorkflow(c, workflow)
@@ -145,10 +145,12 @@ func (s *translatedInferenceService) readingFailover(ctx context.Context, workfl
 }
 
 // unreadableImagesError explains why the resolved model cannot read the
-// request's images, when no failover target can either.
-func unreadableImagesError(resolution *core.RequestModelResolution, images decisionImages) error {
+// request's images, when no failover target can either. readsInline says
+// whether the model would read the same images sent inline; only then is a
+// link answered with the advice to send base64 data instead.
+func unreadableImagesError(resolution *core.RequestModelResolution, images decisionImages, readsInline bool) error {
 	message := fmt.Sprintf("model %q does not read images; send text only, or use a model that reads images, such as openai/gpt-6-luna, gemini-decision-1, or a hosted jev model", resolution.RequestedQualifiedModel())
-	if images.links && (strings.TrimSpace(resolution.ProviderType) == jevProviderType || strings.TrimSpace(resolution.ProviderType) == primeIntellectProviderType) {
+	if images.links && readsInline && (strings.TrimSpace(resolution.ProviderType) == jevProviderType || strings.TrimSpace(resolution.ProviderType) == primeIntellectProviderType) {
 		message = fmt.Sprintf("model %q takes images inline: send each image as a base64 data URL (data:image/png;base64,...), not a link", resolution.RequestedQualifiedModel())
 	}
 	return core.NewInvalidRequestError(message, nil).WithParam("input")
