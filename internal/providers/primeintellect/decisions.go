@@ -3,6 +3,7 @@ package primeintellect
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -321,8 +322,9 @@ func evaluationState(input json.RawMessage) (string, []string, error) {
 		return "", nil, core.NewInvalidRequestError("input must be a string or a list of user messages", err).WithParam("input")
 	}
 	var (
-		texts  []string
-		images []string
+		texts       []string
+		images      []string
+		imagesBytes int
 	)
 	for i, msg := range messages {
 		content := bytes.TrimSpace(msg.Content)
@@ -343,9 +345,19 @@ func evaluationState(input json.RawMessage) (string, []string, error) {
 			case "input_text":
 				texts = append(texts, part.Text)
 			case "input_image":
-				dataURL, err := validateImageDataURL(part.ImageURL)
+				dataURL, size, err := validateImageDataURL(part.ImageURL)
 				if err != nil {
 					return "", nil, core.NewInvalidRequestError(fmt.Sprintf("input[%d].content[%d]: %v", i, j, err), err).WithParam("input")
+				}
+				if len(images) == maxEvaluationImages {
+					return "", nil, core.NewInvalidRequestError(fmt.Sprintf("input[%d].content[%d]: Prime Intellect evaluations accept at most %d images", i, j, maxEvaluationImages), nil).WithParam("input")
+				}
+				if size > maxEvaluationImageBytes {
+					return "", nil, core.NewInvalidRequestError(fmt.Sprintf("input[%d].content[%d]: image is %d bytes; Prime Intellect evaluations accept at most 4 MiB per image", i, j, size), nil).WithParam("input")
+				}
+				imagesBytes += size
+				if imagesBytes > maxEvaluationImagesTotalBytes {
+					return "", nil, core.NewInvalidRequestError(fmt.Sprintf("input[%d].content[%d]: images total %d bytes; Prime Intellect evaluations accept at most 8 MiB of images per request", i, j, imagesBytes), nil).WithParam("input")
 				}
 				images = append(images, dataURL)
 			default:
@@ -356,26 +368,36 @@ func evaluationState(input json.RawMessage) (string, []string, error) {
 	return strings.Join(texts, "\n\n"), images, nil
 }
 
+// Image limits of Prime Intellect's Evaluations API: up to four base64 data
+// URLs per request, at most 4 MiB each and 8 MiB in total
+// (https://docs.primeintellect.ai/api-reference/inference-evaluations).
+// Sizes are measured on the decoded image bytes.
+const (
+	maxEvaluationImages           = 4
+	maxEvaluationImageBytes       = 4 << 20
+	maxEvaluationImagesTotalBytes = 8 << 20
+)
+
 // validateImageDataURL checks that imageURL is an inline base64 data URL in
 // one of the formats Prime Intellect's Evaluations API accepts (PNG, JPEG, or
-// WebP). Remote URLs are rejected because the Evaluations API does not fetch
-// them.
-func validateImageDataURL(imageURL string) (string, error) {
+// WebP) and returns it with its decoded size in bytes. Remote URLs are
+// rejected because the Evaluations API does not fetch them.
+func validateImageDataURL(imageURL string) (string, int, error) {
 	trimmed := strings.TrimSpace(imageURL)
 	rest, ok := strings.CutPrefix(trimmed, "data:")
 	if !ok {
-		return "", errors.New("images for Prime Intellect evaluations go inline: send a base64 data URL (data:image/png;base64,...), not a link")
+		return "", 0, errors.New("images for Prime Intellect evaluations go inline: send a base64 data URL (data:image/png;base64,...), not a link")
 	}
 	meta, data, ok := strings.Cut(rest, ",")
 	mediaType, encoding, _ := strings.Cut(meta, ";")
 	if !ok || !strings.EqualFold(encoding, "base64") || data == "" {
-		return "", errors.New("image_url must be a base64 data URL (data:image/png;base64,...)")
+		return "", 0, errors.New("image_url must be a base64 data URL (data:image/png;base64,...)")
 	}
 	switch strings.ToLower(mediaType) {
 	case "image/png", "image/jpeg", "image/jpg", "image/webp":
-		return trimmed, nil
+		return trimmed, base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(data, "="))), nil
 	default:
-		return "", fmt.Errorf("images for Prime Intellect evaluations must be PNG, JPEG, or WebP, not %s", mediaType)
+		return "", 0, fmt.Errorf("images for Prime Intellect evaluations must be PNG, JPEG, or WebP, not %s", mediaType)
 	}
 }
 

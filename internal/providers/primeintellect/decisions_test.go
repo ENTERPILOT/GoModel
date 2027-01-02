@@ -1,6 +1,7 @@
 package primeintellect
 
 import (
+	"encoding/base64"
 	"io"
 	"net/http"
 	"strings"
@@ -209,6 +210,54 @@ func TestDecisions_InlineImagesForwardedAndRemoteLinksRejected(t *testing.T) {
 		providertest.AssertUnsupported(t, err)
 		assert.Contains(t, err.Error(), "PNG, JPEG, or WebP")
 		assert.Zero(t, capture.Count())
+	})
+}
+
+func TestDecisions_ImageLimitsEnforcedBeforeSending(t *testing.T) {
+	image := func(size int) string {
+		return `{"type": "input_image", "image_url": "data:image/png;base64,` + base64.StdEncoding.EncodeToString(make([]byte, size)) + `"}`
+	}
+	body := func(images ...string) string {
+		return `{
+			"model": "cloudflare/clef",
+			"input": [{"role": "user", "content": [` + strings.Join(images, ",") + `]}],
+			"questions": [{"type": "predicate", "name": "ok", "instructions": "Valid?"}]
+		}`
+	}
+	const mib = 1 << 20
+
+	rejected := []struct {
+		name   string
+		body   string
+		reason string
+	}{
+		{"five images", body(image(10), image(10), image(10), image(10), image(10)), "at most 4 images"},
+		{"image over 4 MiB", body(image(4*mib + 1)), "at most 4 MiB per image"},
+		{"images over 8 MiB in total", body(image(3*mib), image(3*mib), image(3*mib)), "at most 8 MiB of images"},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			server, capture := providertest.JSONServer(t, http.StatusOK, `{}`)
+			provider := New(providers.ProviderConfig{APIKey: "prime-key", BaseURL: server.URL + "/api/v1"}, providers.ProviderOptions{}).(*Provider)
+
+			_, err := decide(t, provider, tc.body, nil)
+			providertest.AssertUnsupported(t, err)
+			assert.Contains(t, err.Error(), tc.reason)
+			assert.Zero(t, capture.Count())
+		})
+	}
+
+	t.Run("four images of 2 MiB are at the limits and sent", func(t *testing.T) {
+		server, capture := providertest.JSONServer(t, http.StatusOK, `{
+			"answers": {"ok": {"type": "boolean", "probability": 0.8}},
+			"usage": {"inputTokens": 50, "outputTokens": 0}
+		}`)
+		provider := New(providers.ProviderConfig{APIKey: "prime-key", BaseURL: server.URL + "/api/v1"}, providers.ProviderOptions{}).(*Provider)
+
+		resp, err := decide(t, provider, body(image(2*mib), image(2*mib), image(2*mib), image(2*mib)), nil)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		assert.Equal(t, 1, capture.Count())
 	})
 }
 

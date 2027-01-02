@@ -21,7 +21,7 @@ Endpoint jest dostępny, gdy skonfigurowany jest provider `openai`, [`jev`](/pl/
 | `openrouter` | Jego modele decyzyjne System One (`openrouter/typesafe/jev-1.13`, `openrouter/~typesafe/jev-latest`, Kev), tłumaczone w ten sam sposób; tylko tekst. Modele czatowe OpenRouter nie odpowiadają na ten endpoint |
 | `azure` | Deploymenty `gpt-6-luna` natywnie, przez `/openai/v1/decisions` w Foundry; deploymenty Microsoft-Decision-1 przez endpoint System One w Foundry, tłumaczone jak `jev`, tylko tekst i JSON |
 | `gemini` | Jego modele decyzyjne (`gemini/gemini-decision-1`) przez [Decisions API od Gemini](/pl/advanced/gemini-api#decisions), z tłumaczeniem w obie strony; tekst i obrazy, inline lub z linku. Modele czatowe Gemini nie odpowiadają na ten endpoint |
-| `primeintellect` | Jego modele decyzyjne przez endpoint `/api/v1/evaluations` Prime Intellect, z tłumaczeniem w obie strony (`predicate` na `boolean`, `choice` i `score` zachowane); obrazy inline w wizyjnych modelach decyzyjnych. Modele czatowe Prime Intellect nie odpowiadają na ten endpoint. `confidence` i `probabilities` są pomijane, gdy Prime Intellect ich nie zwraca. |
+| `primeintellect` | Jego modele decyzyjne przez endpoint `/api/v1/evaluations` Prime Intellect, z tłumaczeniem w obie strony (`predicate` na `boolean`, `choice` i `score` zachowane); obrazy inline w wizyjnych modelach decyzyjnych (najwyżej 4 data URL base64 na request, po 4 MiB i łącznie 8 MiB; GoModel sprawdza to przed wysłaniem). Modele czatowe Prime Intellect nie odpowiadają na ten endpoint. `confidence` i `probabilities` są pomijane, gdy Prime Intellect ich nie zwraca. |
 
 W każdym przypadku odpowiedź ma kształt OpenAI, więc SDK OpenAI działają bez zmian.
 

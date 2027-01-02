@@ -163,6 +163,7 @@ The official SDKs therefore work unchanged. Configure their base URLs as follows
 - GitHub Copilot
 - ElevenLabs (text-to-speech, speech-to-text, and realtime transcription)
 - Jev (TypeSafe System One decision API) and self-hosted Kev, also behind OpenAI's and Gemini's Decisions APIs
+- Prime Intellect (chat, embeddings, and decision models behind OpenAI's Decisions API)
 - All OpenAI-compatible providers
 
 See the [Providers Overview](https://gomodel.enterpilot.io/docs/providers/overview?utm_source=readme) for the full

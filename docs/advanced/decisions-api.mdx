@@ -22,7 +22,7 @@ configured. Without one, it answers `404`.
 | `openrouter` | Its System One decision models (`openrouter/typesafe/jev-1.13`, `openrouter/~typesafe/jev-latest`, Kev), translated the same way; text only. OpenRouter's chat models do not answer it |
 | `azure` | `gpt-6-luna` deployments natively, at Foundry's `/openai/v1/decisions`; Microsoft-Decision-1 deployments through Foundry's System One endpoint, translated like `jev`, text and JSON only |
 | `gemini` | Its decision models (`gemini/gemini-decision-1`) through [Gemini's Decisions API](/advanced/gemini-api#decisions), translated both ways; text and images, inline or linked. Gemini's chat models do not answer it |
-| `primeintellect` | Its decision models through Prime Intellect's `/api/v1/evaluations` endpoint, translated both ways (`predicate` to `boolean`, `choice` and `score` preserved); inline images on vision decision models. Prime Intellect's chat models do not answer it. `confidence` and `probabilities` are left out when Prime Intellect does not report them. |
+| `primeintellect` | Its decision models through Prime Intellect's `/api/v1/evaluations` endpoint, translated both ways (`predicate` to `boolean`, `choice` and `score` preserved); inline images on vision decision models (at most 4 base64 data URLs per request, 4 MiB each and 8 MiB in total, checked by GoModel before the request is sent). Prime Intellect's chat models do not answer it. `confidence` and `probabilities` are left out when Prime Intellect does not report them. |
 
 Either way the answer is OpenAI's shape, so the OpenAI SDKs work unchanged.
 
