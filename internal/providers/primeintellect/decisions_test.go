@@ -207,7 +207,7 @@ func TestDecisions_InlineImagesForwardedAndRemoteLinksRejected(t *testing.T) {
 			"questions": [{"type": "predicate", "instructions": "Valid?"}]
 		}`, nil)
 		providertest.AssertUnsupported(t, err)
-		assert.Contains(t, err.Error(), "PNG, JPEG, and WebP")
+		assert.Contains(t, err.Error(), "PNG, JPEG, or WebP")
 		assert.Zero(t, capture.Count())
 	})
 }

@@ -364,7 +364,7 @@ func validateImageDataURL(imageURL string) (string, error) {
 	trimmed := strings.TrimSpace(imageURL)
 	rest, ok := strings.CutPrefix(trimmed, "data:")
 	if !ok {
-		return "", errors.New("Prime Intellect evaluations take images inline: send a base64 data URL (data:image/png;base64,...), not a link")
+		return "", errors.New("images for Prime Intellect evaluations go inline: send a base64 data URL (data:image/png;base64,...), not a link")
 	}
 	meta, data, ok := strings.Cut(rest, ",")
 	mediaType, encoding, _ := strings.Cut(meta, ";")
@@ -375,7 +375,7 @@ func validateImageDataURL(imageURL string) (string, error) {
 	case "image/png", "image/jpeg", "image/jpg", "image/webp":
 		return trimmed, nil
 	default:
-		return "", fmt.Errorf("Prime Intellect evaluations read PNG, JPEG, and WebP images, not %s", mediaType)
+		return "", fmt.Errorf("images for Prime Intellect evaluations must be PNG, JPEG, or WebP, not %s", mediaType)
 	}
 }
 
