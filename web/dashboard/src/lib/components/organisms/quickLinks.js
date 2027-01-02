@@ -34,6 +34,13 @@ export const QUICK_LINKS = [
   },
 ];
 
+// hasActiveLicense reports whether a licenseIndicator result is a license that
+// still works. An expired one keeps its badge and an "expired" chip, and its
+// owner may need the Pro link to renew, so it does not count.
+export function hasActiveLicense(indicator) {
+  return Boolean(indicator) && indicator.chip?.kind !== "expired";
+}
+
 // quickLinks returns the visible quick links for the current build.
 // Licensed distributions already have Pro enabled, so the Pro promo link is omitted.
 export function quickLinks({ licensed = false } = {}) {

@@ -3,6 +3,7 @@
   import GoModelLogo from "$lib/components/atoms/GoModelLogo.svelte";
   import ThemeToggle from "./ThemeToggle.svelte";
   import QuickLinks from "./QuickLinks.svelte";
+  import { hasActiveLicense } from "./quickLinks.js";
   import { router } from "$lib/stores/router.svelte.js";
   import { sidebar } from "$lib/stores/ui.svelte.js";
   import { auth } from "$lib/stores/auth.svelte.js";
@@ -172,7 +173,7 @@
   <div class="sidebar-footer">
     <div class="sidebar-footer-controls">
       <ThemeToggle compact={sidebar.collapsed} />
-      <QuickLinks compact={sidebar.collapsed} licensed={Boolean(license)} />
+      <QuickLinks compact={sidebar.collapsed} licensed={hasActiveLicense(license)} />
     </div>
     {#if access.scoped}
       <div
@@ -644,7 +645,8 @@
           padding: 8px;
         }
 
-  .sidebar-footer-controls {
+  .sidebar-footer-controls,
+  .sidebar-footer-controls:not(:last-child) {
           justify-content: center;
           margin-bottom: 0;
         }

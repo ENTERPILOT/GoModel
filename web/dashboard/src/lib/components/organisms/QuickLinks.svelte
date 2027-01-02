@@ -31,10 +31,15 @@
 </div>
 
 <style>
+  /* The sidebar can be resized to just above its collapsed width, so the
+     links wrap onto more rows instead of being clipped. */
   .quick-links {
-    display: inline-flex;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 2px;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .quick-link {

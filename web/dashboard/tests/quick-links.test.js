@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { QUICK_LINKS, quickLinks } from "../src/lib/components/organisms/quickLinks.js";
+import { QUICK_LINKS, hasActiveLicense, quickLinks } from "../src/lib/components/organisms/quickLinks.js";
 
 test("quickLinks returns docs, github, discord, and pro links in order for unlicensed builds", () => {
   const links = quickLinks({ licensed: false });
@@ -40,4 +40,17 @@ test("every quick link has a drawable lucide icon and a non-empty hover label", 
     assert.equal(typeof text, "string");
     assert.ok(text.trim().length > 0, `${item.id} label must be non-empty`);
   }
+});
+
+test("hasActiveLicense counts badge, trial, expiring and grace licenses but not an expired one", () => {
+  assert.equal(hasActiveLicense(null), false);
+  assert.equal(hasActiveLicense({ badge: "Pro", chip: null }), true);
+  for (const kind of ["trial", "expiring", "grace"]) {
+    assert.equal(hasActiveLicense({ badge: "Pro", chip: { kind } }), true, kind);
+  }
+  assert.equal(hasActiveLicense({ badge: "Pro", chip: { kind: "expired" } }), false);
+  assert.deepEqual(
+    quickLinks({ licensed: hasActiveLicense({ badge: "Pro", chip: { kind: "expired" } }) }).map((item) => item.id),
+    ["docs", "github", "discord", "pro"],
+  );
 });
