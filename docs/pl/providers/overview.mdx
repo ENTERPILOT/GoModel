@@ -233,8 +233,9 @@ przez providera upstream.
   `/v1/models`. Chat Completions oraz embeddingi (`green-embedding`,
   `qwen3-embedding-8b`) są przekazywane bezpośrednio, a requesty `/v1/responses`
   są tłumaczone na Chat Completions. GoModel nie ma trasy dla rerankingu, speech-to-text
-  GreenPT ani modeli decyzyjnych, dlatego `green-rerank`, `green-s`, `green-s-pro` i `metis`
-  nie są wyświetlane. W domyślnym [trybie modeli](/pl/advanced/config-yaml#tryby-modeli)
+  GreenPT ani modeli decyzyjnych, dlatego wykrywanie pomija `green-rerank`, `green-s`,
+  `green-s-pro` i `metis`; identyfikator dodany do `GREENPT_MODELS` i tak zostanie
+  zarejestrowany i wysłany do Chat Completions, więc nie dodawaj tam tych modeli. W domyślnym [trybie modeli](/pl/advanced/config-yaml#tryby-modeli)
   `allowlist` `GREENPT_MODELS` (lub `models` w `config.yaml`) ogranicza katalog do
   wskazanych identyfikatorów czatu i embeddingów; `merge` dodaje je do wykrytych modeli,
   a `fallback` używa listy tylko wtedy, gdy wykrywanie się nie powiedzie. Obsługa

@@ -267,8 +267,9 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   `/v1/models`. Chat Completions und Embeddings (`green-embedding`,
   `qwen3-embedding-8b`) werden direkt weitergeleitet; `/v1/responses`-Requests werden
   in Chat Completions übersetzt. GoModel hat keine Rerank-, GreenPT-Speech-to-Text- oder
-  Decision-Route, deshalb werden `green-rerank`, `green-s`, `green-s-pro` und `metis`
-  nicht aufgeführt. Im Standard-[Modellmodus](/de/advanced/config-yaml#modellmodi)
+  Decision-Route, deshalb lässt die Erkennung `green-rerank`, `green-s`, `green-s-pro` und
+  `metis` aus; eine in `GREENPT_MODELS` eingetragene ID wird trotzdem registriert und an
+  Chat Completions gesendet, tragen Sie diese IDs dort also nicht ein. Im Standard-[Modellmodus](/de/advanced/config-yaml#modellmodi)
   `allowlist` schränkt `GREENPT_MODELS` (oder `models` in `config.yaml`) den Katalog
   auf die angegebenen Chat- und Embedding-IDs ein; `merge` ergänzt sie zu den gefundenen
   Modellen, und `fallback` nutzt die Liste nur, wenn die Erkennung fehlschlägt. Passthrough erfordert

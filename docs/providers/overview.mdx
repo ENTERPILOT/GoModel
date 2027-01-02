@@ -288,8 +288,9 @@ support, not every individual model capability exposed by an upstream provider.
   `/v1/models`. Chat completions and embeddings (`green-embedding`,
   `qwen3-embedding-8b`) are forwarded directly, and `/v1/responses` requests
   are translated to chat completions. GoModel has no rerank, GreenPT
-  speech-to-text, or decision route, so `green-rerank`, `green-s`,
-  `green-s-pro`, and `metis` are not listed. With the default `allowlist`
+  speech-to-text, or decision route, so discovery leaves out `green-rerank`,
+  `green-s`, `green-s-pro`, and `metis`; an ID you add to `GREENPT_MODELS`
+  is registered anyway and sent to chat completions, so keep those out of it. With the default `allowlist`
   [models mode](/advanced/config-yaml#models-modes), `GREENPT_MODELS` (or
   `models` in `config.yaml`) restricts the catalog to the chat and embedding IDs
   you list; `merge` adds them to the discovered models, and `fallback` uses the
