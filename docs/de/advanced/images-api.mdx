@@ -198,7 +198,7 @@ Provider, die genaue Kosten pro Request melden, haben Vorrang vor den
 Katalogsätzen, wie auch bei Chat: OpenRouters `usage.cost` wird mit
 `cost_source: "openrouter_credits"` erfasst. OpenRouter antwortet mit der
 Chat-Benennung (`prompt_tokens`, `completion_tokens`); GoModel akzeptiert beide
-Benennungen. Ohne die Zurückgabe von Kosten in der Antwort werden die
+Benennungen. Ohne die Zurückgabe von [Kosten in der Antwort](/de/features/response-cost) werden die
 zusätzlichen Felder des `usage`-Objekts (`cost`, `cost_details`) an den Client
 weitergegeben. Mit dieser Zurückgabe gehört `cost` GoModel, und `cost_details`
 wird nur weitergegeben, wenn Aufschläge deaktiviert sind.
