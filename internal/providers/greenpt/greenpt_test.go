@@ -136,11 +136,15 @@ func TestDiscoveryRespectsCredentialsAndAllowlist(t *testing.T) {
 	})
 }
 
-func TestListModelsMarksChatEmbeddingAndRerankModes(t *testing.T) {
+func TestListModelsKeepsRoutableModelsAndMarksModes(t *testing.T) {
 	server, _ := providertest.JSONServer(t, http.StatusOK, `{"object":"list","data":[`+
 		`{"id":"deepseek-v4.1-flash-1214","object":"model","created":0,"owned_by":"deepseek"},`+
 		`{"id":"qwen3-embedding-8b","object":"model","created":0,"owned_by":"greenpt"},`+
-		`{"id":"green-rerank","object":"model","created":0,"owned_by":"greenpt"}`+
+		`{"id":"bge-multilingual-gemma2","object":"model","created":0,"owned_by":"greenpt"},`+
+		`{"id":"green-rerank","object":"model","created":0,"owned_by":"greenpt"},`+
+		`{"id":"green-s","object":"model","created":0,"owned_by":"greenpt"},`+
+		`{"id":"green-s-pro","object":"model","created":0,"owned_by":"greenpt"},`+
+		`{"id":"metis","object":"model","created":0,"owned_by":"greenpt"}`+
 		`]}`)
 	provider := New(providers.ProviderConfig{APIKey: "key", BaseURL: server.URL + "/v1"}, providers.ProviderOptions{HTTPClient: server.Client()})
 
@@ -154,6 +158,20 @@ func TestListModelsMarksChatEmbeddingAndRerankModes(t *testing.T) {
 	assert.Equal(t, map[string][]string{
 		"deepseek-v4.1-flash-1214": {"chat"},
 		"qwen3-embedding-8b":       {"embedding"},
-		"green-rerank":             {"rerank"},
+		"bge-multilingual-gemma2":  {"embedding"},
 	}, modes)
+}
+
+func TestDiscoveredRerankModelIsNotChatRoutable(t *testing.T) {
+	server, _ := providertest.JSONServer(t, http.StatusOK, `{"object":"list","data":[`+
+		`{"id":"deepseek-v4.1-flash-1214","object":"model","created":0,"owned_by":"deepseek"},`+
+		`{"id":"green-rerank","object":"model","created":0,"owned_by":"greenpt"}`+
+		`]}`)
+	registry := providers.NewModelRegistry()
+	provider := New(providers.ProviderConfig{APIKey: "key", BaseURL: server.URL + "/v1"}, providers.ProviderOptions{HTTPClient: server.Client()})
+	registry.RegisterProviderWithNameAndType(provider, "greenpt", "greenpt")
+	require.NoError(t, registry.Initialize(t.Context()))
+
+	assert.True(t, registry.Supports("greenpt/deepseek-v4.1-flash-1214"))
+	assert.False(t, registry.Supports("greenpt/green-rerank"))
 }

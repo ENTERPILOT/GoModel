@@ -232,11 +232,12 @@ przez providera upstream.
   dla inferencji w USA) i wykrywa modele dostępne dla aktywnego klucza API z
   `/v1/models`. Chat Completions oraz embeddingi (`green-embedding`,
   `qwen3-embedding-8b`) są przekazywane bezpośrednio, a requesty `/v1/responses`
-  są tłumaczone na Chat Completions. W domyślnym [trybie modeli](/pl/advanced/config-yaml#tryby-modeli)
+  są tłumaczone na Chat Completions. GoModel nie ma trasy dla rerankingu, speech-to-text
+  GreenPT ani modeli decyzyjnych, dlatego `green-rerank`, `green-s`, `green-s-pro` i `metis`
+  nie są wyświetlane. W domyślnym [trybie modeli](/pl/advanced/config-yaml#tryby-modeli)
   `allowlist` `GREENPT_MODELS` (lub `models` w `config.yaml`) ogranicza katalog do
-  wskazanych identyfikatorów czatu i embeddingów oraz wyklucza modele spoza czatu,
-  takie jak rerankery; `merge` zachowuje wykryte rerankery, a `fallback` używa listy
-  tylko wtedy, gdy wykrywanie się nie powiedzie. Obsługa
+  wskazanych identyfikatorów czatu i embeddingów; `merge` dodaje je do wykrytych modeli,
+  a `fallback` używa listy tylko wtedy, gdy wykrywanie się nie powiedzie. Obsługa
   passthrough wymaga włączenia przez operatora – dodania `greenpt` do
   `ENABLED_PASSTHROUGH_PROVIDERS`.
 - **Meta (Muse Spark)** – Meta Model API jest kompatybilne z OpenAI; ustaw

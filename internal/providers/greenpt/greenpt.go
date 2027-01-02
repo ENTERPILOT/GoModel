@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/enterpilot/gomodel/internal/core"
+	"github.com/enterpilot/gomodel/internal/modeldata"
 	"github.com/enterpilot/gomodel/internal/providers"
 	"github.com/enterpilot/gomodel/internal/providers/openai"
 )
@@ -41,29 +42,47 @@ func New(cfg providers.ProviderConfig, opts providers.ProviderOptions) core.Prov
 	})}
 }
 
-// ListModels marks each discovered model's mode. GreenPT's /models entries
-// carry no type, so the name decides: embedding and rerank models are told
-// apart by name, and every other model is served through chat completions.
+// unroutableModels are GreenPT model IDs the gateway has no route for and
+// whose names the generic inference cannot recognize: the green-s speech-to-text
+// models (Deepgram behind GreenPT's own audio API) and the Metis decision model,
+// which answers with probabilities instead of chat completions.
+var unroutableModels = map[string]struct{}{
+	"green-s":     {},
+	"green-s-pro": {},
+	"metis":       {},
+}
+
+// ListModels keeps only the models the gateway can route to GreenPT and marks
+// each one's mode. GreenPT's /models entries carry no type, so the name
+// decides: modeldata.InferModesFromID recognizes embedding families (including
+// bge-multilingual-gemma2), and every other remaining model is a chat model.
+// Rerank, speech-to-text, and decision models are dropped: GoModel has no
+// route that would send them to GreenPT's matching API, so listing them would
+// only expose them as chat targets.
 func (p *Provider) ListModels(ctx context.Context) (*core.ModelsResponse, error) {
 	list, err := p.ChatCompatible.ListModels(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for i := range list.Data {
-		model := &list.Data[i]
-		id := strings.ToLower(model.ID)
+	kept := list.Data[:0]
+	for _, model := range list.Data {
 		modes := []string{"chat"}
-		switch {
-		case strings.Contains(id, "rerank"):
-			modes = []string{"rerank"}
-		case strings.Contains(id, "embed"):
-			modes = []string{"embedding"}
+		if inferred := modeldata.InferModesFromID(model.ID); len(inferred) > 0 {
+			if inferred[0] != "embedding" {
+				continue
+			}
+			modes = inferred
+		}
+		if _, ok := unroutableModels[strings.ToLower(strings.TrimSpace(model.ID))]; ok {
+			continue
 		}
 		if model.Metadata == nil {
 			model.Metadata = &core.ModelMetadata{}
 		}
 		model.Metadata.Modes = modes
 		model.Metadata.Categories = core.CategoriesForModes(modes)
+		kept = append(kept, model)
 	}
+	list.Data = kept
 	return list, nil
 }
