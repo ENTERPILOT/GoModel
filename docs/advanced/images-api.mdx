@@ -189,8 +189,11 @@ reported usage decides:
 Providers that report an exact per-request cost take precedence over the
 catalog rates, as on chat: OpenRouter's `usage.cost` is recorded with
 `cost_source: "openrouter_credits"`. OpenRouter answers with the Chat naming
-(`prompt_tokens`, `completion_tokens`); GoModel accepts both namings and passes
-the extra usage members (`cost`, `cost_details`) through to the client.
+(`prompt_tokens`, `completion_tokens`); GoModel accepts both namings. With
+[response cost](/features/response-cost) off, GoModel passes the extra usage
+members (`cost`, `cost_details`) through to the client; with response cost on,
+GoModel owns `usage.cost`, and `cost_details` is passed through only when
+markups are disabled.
 
 Catalog entries often carry both rates for the same model, because `per_image`
 is the flat equivalent of one typical image's tokens ($0.039 for a 1290-token
