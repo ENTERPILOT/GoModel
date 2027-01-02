@@ -832,6 +832,11 @@ providers:
     api_key: "${SIDEHOP_API_KEY}"
     # base_url defaults to "https://api.sidehop.com/v1".
 
+  greenpt:
+    type: greenpt
+    api_key: "${GREENPT_API_KEY}"
+    # base_url defaults to "https://api.greenpt.ai/v1" (EU); use "https://api.us.greenpt.ai/v1" for US.
+
   trustedrouter:
     type: trustedrouter
     api_key: "${TRUSTEDROUTER_API_KEY}"

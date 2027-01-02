@@ -77,6 +77,7 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
 | AI/ML API | `AIMLAPI_API_KEY` (`AIMLAPI_BASE_URL` optional) | `openai/gpt-4o-mini` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [AI/ML API docs](https://docs.aimlapi.com) |
 | Kunavo | `KUNAVO_API_KEY` (`KUNAVO_BASE_URL` optional) | `claude-sonnet-4-6` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [Chat-Parameter von Kunavo](https://kunavo.com/docs/chat#parameters) |
 | Sidehop | `SIDEHOP_API_KEY` (`SIDEHOP_BASE_URL` optional) | `glm-5.3` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | [Sidehop-Dokumentation](https://sidehop.com/docs/) |
+| GreenPT | `GREENPT_API_KEY` (`GREENPT_BASE_URL` optional) | `deepseek-v4.1-flash-1214` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [GreenPT-Dokumentation](https://docs.greenpt.ai/models) |
 | TrustedRouter | `TRUSTEDROUTER_API_KEY` (`TRUSTEDROUTER_BASE_URL` optional) | `trustedrouter/auto` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | [TrustedRouter docs](https://trustedrouter.com/docs) |
 | Kilo AI | `KILO_API_KEY` (`KILO_BASE_URL` optional) | `anthropic/claude-sonnet-4.5` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — |
 | Eden AI | `EDENAI_API_KEY` (`EDENAI_BASE_URL` optional) | `openai/gpt-4` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | [Eden AI](/de/providers/edenai) |
@@ -260,6 +261,20 @@ Gateways wieder, nicht jede einzelne Modellfähigkeit, die ein Upstream-Provider
   GoModel übersetzt `/v1/responses`-Requests in Chat Completions. Sidehop stellt keinen
   Embeddings-Endpunkt bereit. Passthrough erfordert eine Freischaltung durch den Betreiber, indem
   `sidehop` zu `ENABLED_PASSTHROUGH_PROVIDERS` hinzugefügt wird.
+- **GreenPT** – verwendet standardmäßig den EU-Endpunkt `https://api.greenpt.ai/v1`
+  (mit `GREENPT_BASE_URL` überschreibbar, zum Beispiel `https://api.us.greenpt.ai/v1`
+  für US-Inferenz) und ermittelt die für den aktiven API-Key sichtbaren Modelle aus
+  `/v1/models`. Chat Completions und Embeddings (`green-embedding`,
+  `qwen3-embedding-8b`) werden direkt weitergeleitet; `/v1/responses`-Requests werden
+  in Chat Completions übersetzt. GoModel hat keine Rerank-, GreenPT-Speech-to-Text- oder
+  Decision-Route, deshalb lässt die Erkennung `green-rerank`, `green-s`, `green-s-pro` und
+  `metis` aus; eine in `GREENPT_MODELS` eingetragene ID wird trotzdem registriert und an
+  Chat Completions gesendet, tragen Sie diese IDs dort also nicht ein. Im Standard-[Modellmodus](/de/advanced/config-yaml#modellmodi)
+  `allowlist` schränkt `GREENPT_MODELS` (oder `models` in `config.yaml`) den Katalog
+  auf die angegebenen Chat- und Embedding-IDs ein; `merge` ergänzt sie zu den gefundenen
+  Modellen, und `fallback` nutzt die Liste nur, wenn die Erkennung fehlschlägt. Passthrough erfordert
+  eine Freischaltung durch den Betreiber, indem `greenpt` zu
+  `ENABLED_PASSTHROUGH_PROVIDERS` hinzugefügt wird.
 - **TrustedRouter** – verwendet standardmäßig `https://api.trustedrouter.com/v1` und ermittelt
   Modell-IDs, Modi, Kontextlimits, Capabilities und Preise pro Token aus dem Live-Katalog
   `/v1/models`, einschließlich Routing-Presets wie `trustedrouter/auto`, `trustedrouter/zdr`,

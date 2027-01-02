@@ -74,6 +74,7 @@ test("providerDocsUrl falls back to overview for registered types without a page
     "aimlapi",
     "chutes",
     "fireworks",
+    "greenpt",
     "groq",
     "kilo",
     "kunavo",

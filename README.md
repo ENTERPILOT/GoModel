@@ -134,6 +134,7 @@ The official SDKs therefore work unchanged. Configure their base URLs as follows
 - OpenRouter
 - Kunavo
 - Sidehop
+- GreenPT
 - TrustedRouter
 - AI/ML API
 - Atlara

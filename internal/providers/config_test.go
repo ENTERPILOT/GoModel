@@ -56,6 +56,9 @@ var testDiscoveryConfigs = map[string]DiscoveryConfig{
 	"sidehop": {
 		DefaultBaseURL: "https://api.sidehop.com/v1",
 	},
+	"greenpt": {
+		DefaultBaseURL: "https://api.greenpt.ai/v1",
+	},
 	"trustedrouter": {
 		DefaultBaseURL: "https://api.trustedrouter.com/v1",
 	},
@@ -806,6 +809,7 @@ func TestApplyProviderEnvVars_DiscoversTypeFromAPIKeyWithDefaultBaseURL(t *testi
 		{providerType: "aimlapi", envVar: "AIMLAPI_API_KEY", apiKey: "aiml-test-key"},
 		{providerType: "kunavo", envVar: "KUNAVO_API_KEY", apiKey: "kunavo-test-key"},
 		{providerType: "sidehop", envVar: "SIDEHOP_API_KEY", apiKey: "sidehop-test-key"},
+		{providerType: "greenpt", envVar: "GREENPT_API_KEY", apiKey: "greenpt-test-key"},
 		{providerType: "trustedrouter", envVar: "TRUSTEDROUTER_API_KEY", apiKey: "tr-test-key"},
 		{providerType: "zai", envVar: "ZAI_API_KEY", apiKey: "zai-key"},
 	}
