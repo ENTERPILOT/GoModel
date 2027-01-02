@@ -128,8 +128,11 @@ sollen.
   erreichbar, startet das Gateway nicht, es sei denn, zusätzlich ist ein lokaler
   Modell-Cache konfiguriert (`GOMODEL_CACHE_DIR` oder `cache.model.local`): Dann
   protokolliert es eine Warnung und startet mit dem lokalen Datei-Cache, ohne
-  gemeinsamen Redis-Zustand. Lassen Sie beides weg, wenn das Gateway ohne Redis
-  nicht starten soll. Ein späterer Verlust von Redis ist nur
+  gemeinsamen Redis-Zustand. Dieser Fallback gilt nur für den Modell-Cache:
+  Nutzt auch der exakte Response-Cache Redis (zum Beispiel
+  `RESPONSE_CACHE_SIMPLE_ENABLED=true` mit `REDIS_URL`), startet das Gateway
+  weiterhin nicht, solange Redis nicht erreichbar ist. Lassen Sie beides weg,
+  wenn das Gateway ohne Redis nicht starten soll. Ein späterer Verlust von Redis ist nur
   ein eingeschränkter Zustand. Das ist bei der Startreihenfolge
   der Services zu berücksichtigen.
 </Note>
