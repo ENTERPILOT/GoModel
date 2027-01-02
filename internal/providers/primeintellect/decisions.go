@@ -395,7 +395,7 @@ type evaluationQuestionAnswer struct {
 	Probability   *float64           `json:"probability"`
 	Choice        string             `json:"choice"`
 	Score         *float64           `json:"score"`
-	Confidence    float64            `json:"confidence"`
+	Confidence    *float64           `json:"confidence"`
 	Probabilities map[string]float64 `json:"probabilities"`
 }
 
@@ -428,8 +428,8 @@ type choiceAnswer struct {
 	Name          *string             `json:"name"`
 	Type          string              `json:"type"`
 	Choice        json.RawMessage     `json:"choice"`
-	Confidence    float64             `json:"confidence"`
-	Probabilities []choiceProbability `json:"probabilities"`
+	Confidence    *float64            `json:"confidence,omitempty"`
+	Probabilities []choiceProbability `json:"probabilities,omitempty"`
 }
 
 type choiceProbability struct {
@@ -441,8 +441,8 @@ type scoreAnswer struct {
 	Name          *string            `json:"name"`
 	Type          string             `json:"type"`
 	Score         float64            `json:"score"`
-	Confidence    float64            `json:"confidence"`
-	Probabilities []scoreProbability `json:"probabilities"`
+	Confidence    *float64           `json:"confidence,omitempty"`
+	Probabilities []scoreProbability `json:"probabilities,omitempty"`
 }
 
 type scoreProbability struct {
@@ -503,16 +503,24 @@ func (p *evaluationPlan) answerFor(index int, q decisionQuestion, raw json.RawMe
 		if !ok {
 			return refusal
 		}
-		probabilities := make([]choiceProbability, len(q.Choices))
-		for i, choice := range q.Choices {
-			key, _ := choiceKey(choice.Value)
-			probabilities[i] = choiceProbability{Value: choice.Value, Probability: a.Probabilities[key]}
+		// Prime's probabilities and confidence are optional: when it sends none,
+		// they are left out rather than reported as zeroes.
+		var probabilities []choiceProbability
+		if len(a.Probabilities) > 0 {
+			probabilities = make([]choiceProbability, len(q.Choices))
+			for i, choice := range q.Choices {
+				key, _ := choiceKey(choice.Value)
+				probabilities[i] = choiceProbability{Value: choice.Value, Probability: a.Probabilities[key]}
+			}
 		}
 		return choiceAnswer{Name: q.Name, Type: "choice", Choice: chosen, Confidence: a.Confidence, Probabilities: probabilities}
 	case q.Type == "score" && a.Type == "score" && a.Score != nil:
-		probabilities := make([]scoreProbability, len(q.Levels))
-		for i, level := range q.Levels {
-			probabilities[i] = scoreProbability{Label: level.Label, Probability: a.Probabilities[strconv.Itoa(i)], Value: i}
+		var probabilities []scoreProbability
+		if len(a.Probabilities) > 0 {
+			probabilities = make([]scoreProbability, len(q.Levels))
+			for i, level := range q.Levels {
+				probabilities[i] = scoreProbability{Label: level.Label, Probability: a.Probabilities[strconv.Itoa(i)], Value: i}
+			}
 		}
 		return scoreAnswer{Name: q.Name, Type: "score", Score: *a.Score, Confidence: a.Confidence, Probabilities: probabilities}
 	default:

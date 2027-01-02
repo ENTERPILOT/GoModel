@@ -231,11 +231,14 @@ func (s *translatedInferenceService) systemOneUnsupportedReason(route systemOneR
 	return fmt.Sprintf("is a %s model, not a System One model", strings.Join(model.Metadata.Modes, "/"))
 }
 
-// systemOneOnlyModel reports whether the resolved model answers only System
-// One requests: served by a System One provider and catalogued as a utility
-// model with no generation mode, as jev models and OpenRouter's decision
-// models are. The catalog is consulted rather than the provider, so the check
-// holds from startup, before any provider has listed its models again.
+// systemOneOnlyModel reports whether the resolved model is a decision-only
+// model: served by a System One provider or by Prime Intellect and catalogued
+// as a utility model with no generation mode, as jev models, OpenRouter's
+// decision models and Prime Intellect's decision models are. Such a model
+// answers only its provider's decision endpoint (System One, or Prime
+// Intellect's Evaluations behind /v1/decisions). The catalog is consulted
+// rather than the provider, so the check holds from startup, before any
+// provider has listed its models again.
 func systemOneOnlyModel(provider core.RoutableProvider, resolution *core.RequestModelResolution) bool {
 	if resolution == nil {
 		return false

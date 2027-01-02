@@ -20,10 +20,15 @@ func decide(t *testing.T, provider *Provider, body string, headers http.Header) 
 	if headers == nil {
 		headers = http.Header{"Content-Type": {"application/json"}}
 	}
+	// The gateway sets Model from the request body; do the same here.
+	var requested struct {
+		Model string `json:"model"`
+	}
+	_ = json.Unmarshal([]byte(body), &requested)
 	return provider.Decisions(t.Context(), &core.PassthroughRequest{
 		Method:   http.MethodPost,
 		Endpoint: "decisions",
-		Model:    "cloudflare/clef-flash",
+		Model:    requested.Model,
 		Body:     io.NopCloser(strings.NewReader(body)),
 		Headers:  headers,
 	})
@@ -231,6 +236,38 @@ func TestDecisions_MissingOrMismatchedAnswerBecomesRefusal(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(got), `{"name":"q1","type":"refusal"}`)
 	assert.Contains(t, string(got), `{"name":"q2","type":"refusal"}`)
+}
+
+func TestDecisions_OmitsConfidenceAndProbabilitiesPrimeDidNotSend(t *testing.T) {
+	server, _ := providertest.JSONServer(t, http.StatusOK, `{
+		"answers": {
+			"team": {"type": "choice", "choice": "billing"},
+			"severity": {"type": "score", "score": 1.5}
+		},
+		"usage": {"inputTokens": 10, "outputTokens": 0}
+	}`)
+	provider := New(providers.ProviderConfig{APIKey: "prime-key", BaseURL: server.URL + "/api/v1"}, providers.ProviderOptions{}).(*Provider)
+
+	resp, err := decide(t, provider, `{
+		"model": "cloudflare/clef",
+		"input": "hello",
+		"questions": [
+			{"type": "choice", "name": "team", "instructions": "Which team?", "choices": [{"value": "engineering"}, {"value": "billing"}]},
+			{"type": "score", "name": "severity", "instructions": "Severity?", "levels": [{"label": "minor"}, {"label": "major"}, {"label": "critical"}]}
+		]
+	}`, nil)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	got, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	var out struct {
+		Answers []map[string]any `json:"answers"`
+	}
+	require.NoError(t, json.Unmarshal(got, &out))
+	require.Len(t, out.Answers, 2)
+	assert.Equal(t, map[string]any{"name": "team", "type": "choice", "choice": "billing"}, out.Answers[0])
+	assert.Equal(t, map[string]any{"name": "severity", "type": "score", "score": 1.5}, out.Answers[1])
 }
 
 func TestDecisions_RelaysUpstreamError(t *testing.T) {
