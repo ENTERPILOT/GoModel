@@ -108,8 +108,9 @@ Redisa, gdy kilka replik ma współdzielić wyniki wykrywania modeli i trafienia
   startuje z lokalnym cache plikowym, bez współdzielonego stanu w Redisie. Ten fallback
   dotyczy tylko cache modeli: jeśli dokładny cache odpowiedzi też korzysta z Redisa
   (na przykład `RESPONSE_CACHE_SIMPLE_ENABLED=true` z `REDIS_URL`), gateway nadal
-  nie uruchomi się, dopóki Redis jest nieosiągalny. Pomiń oba
-  ustawienia, jeśli gateway nie może startować bez Redisa. Późniejsza utrata Redisa to jedynie stan obniżonej sprawności (degraded).
+  nie uruchomi się, dopóki Redis jest nieosiągalny. Jeśli gateway nie może startować
+  bez Redisa, zostaw skonfigurowany cache modeli w Redisie i pomiń zarówno
+  `GOMODEL_CACHE_DIR`, jak i `cache.model.local`. Późniejsza utrata Redisa to jedynie stan obniżonej sprawności (degraded).
   Uwzględnij to przy ustalaniu kolejności uruchamiania usług.
 </Note>
 

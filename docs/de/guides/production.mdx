@@ -131,8 +131,9 @@ sollen.
   gemeinsamen Redis-Zustand. Dieser Fallback gilt nur für den Modell-Cache:
   Nutzt auch der exakte Response-Cache Redis (zum Beispiel
   `RESPONSE_CACHE_SIMPLE_ENABLED=true` mit `REDIS_URL`), startet das Gateway
-  weiterhin nicht, solange Redis nicht erreichbar ist. Lassen Sie beides weg,
-  wenn das Gateway ohne Redis nicht starten soll. Ein späterer Verlust von Redis ist nur
+  weiterhin nicht, solange Redis nicht erreichbar ist. Soll das Gateway ohne Redis
+  nicht starten, behalten Sie den Redis-Modell-Cache bei und lassen Sie sowohl
+  `GOMODEL_CACHE_DIR` als auch `cache.model.local` weg. Ein späterer Verlust von Redis ist nur
   ein eingeschränkter Zustand. Das ist bei der Startreihenfolge
   der Services zu berücksichtigen.
 </Note>

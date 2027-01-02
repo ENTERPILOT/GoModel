@@ -112,8 +112,9 @@ Redis when several replicas should share discovery results and cache hits.
   starts on the local file cache, without shared Redis state. The fallback
   covers only the model cache: if the exact response cache also uses Redis
   (for example `RESPONSE_CACHE_SIMPLE_ENABLED=true` with `REDIS_URL`), the
-  gateway still fails to start while Redis is unreachable. Leave both out if
-  the gateway must not start without Redis. Losing Redis later is only a
+  gateway still fails to start while Redis is unreachable. If the gateway must
+  not start without Redis, keep the Redis model cache configured and leave out
+  both `GOMODEL_CACHE_DIR` and `cache.model.local`. Losing Redis later is only a
   degraded condition. Take that into account when ordering service startup.
 </Note>
 
