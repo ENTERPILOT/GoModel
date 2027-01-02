@@ -28,7 +28,7 @@ var decisionsRoute = nativeJSONRoute{path: "/v1/decisions", endpoint: "decisions
 // answer is always OpenAI's shape.
 //
 // @Summary      Answer typed questions about an input (OpenAI Decisions)
-// @Description  Available when an openai, jev, openrouter, azure, or gemini provider is configured. OpenAI models answer natively; Azure gpt-6-luna deployments answer natively too; jev models (Jev, Kev), OpenRouter's decision models, and Azure Microsoft-Decision-1 deployments answer through System One, and Gemini's decision models (gemini-decision-1) through Gemini's Decisions API, translated both ways. Hosted Jev reads images sent as base64 data URLs and Gemini reads them inline or linked; Kev, OpenRouter, and Microsoft-Decision-1 read text only.
+// @Description  Available when an openai, jev, openrouter, azure, gemini, or primeintellect provider is configured. OpenAI models answer natively; Azure gpt-6-luna deployments answer natively too; jev models (Jev, Kev), OpenRouter's decision models, and Azure Microsoft-Decision-1 deployments answer through System One, Gemini's decision models (gemini-decision-1) through Gemini's Decisions API, and Prime Intellect's decision models (such as cloudflare/clef) through Prime Intellect's Evaluations API, translated both ways. Hosted Jev and Prime Intellect vision decision models read images sent as base64 data URLs and Gemini reads them inline or linked; Kev, OpenRouter, and Microsoft-Decision-1 read text only.
 // @Tags         decisions
 // @Accept       json
 // @Produce      json
@@ -49,7 +49,7 @@ func (h *Handler) Decisions(c *echo.Context) error {
 func (s *translatedInferenceService) serveDecisions(c *echo.Context) error {
 	router, ok := s.provider.(core.RoutableDecisions)
 	if !ok || len(router.DecisionsProviderTypes()) == 0 {
-		return handleError(c, core.NewNotFoundError("POST "+decisionsRoute.path+" is available only when an openai, jev, openrouter, azure, or gemini provider is configured"))
+		return handleError(c, core.NewNotFoundError("POST "+decisionsRoute.path+" is available only when an openai, jev, openrouter, azure, gemini, or primeintellect provider is configured"))
 	}
 	body, err := requestBodyBytes(c)
 	if err != nil {
@@ -94,7 +94,7 @@ func (s *translatedInferenceService) serveDecisions(c *echo.Context) error {
 	if !s.readsImages(resolution.ResolvedSelector, resolution.ProviderType, images) {
 		promoted, ok := s.imageReadingFailover(c.Request().Context(), router, workflow, images)
 		if !ok {
-			return handleError(c, unreadableImagesError(resolution, images))
+			return handleError(c, unreadableImagesError(resolution, images, s.readsImages(resolution.ResolvedSelector, resolution.ProviderType, decisionImages{any: true})))
 		}
 		workflow = promoted
 		storeWorkflow(c, workflow)
@@ -151,10 +151,12 @@ func (s *translatedInferenceService) readingFailover(ctx context.Context, workfl
 }
 
 // unreadableImagesError explains why the resolved model cannot read the
-// request's images, when no failover target can either.
-func unreadableImagesError(resolution *core.RequestModelResolution, images decisionImages) error {
+// request's images, when no failover target can either. readsInline says
+// whether the model would read the same images sent inline; only then is a
+// link answered with the advice to send base64 data instead.
+func unreadableImagesError(resolution *core.RequestModelResolution, images decisionImages, readsInline bool) error {
 	message := fmt.Sprintf("model %q does not read images; send text only, or use a model that reads images, such as openai/gpt-6-luna, gemini-decision-1, or a hosted jev model", resolution.RequestedQualifiedModel())
-	if images.links && strings.TrimSpace(resolution.ProviderType) == jevProviderType {
+	if images.links && readsInline && (strings.TrimSpace(resolution.ProviderType) == jevProviderType || strings.TrimSpace(resolution.ProviderType) == primeIntellectProviderType) {
 		message = fmt.Sprintf("model %q takes images inline: send each image as a base64 data URL (data:image/png;base64,...), not a link", resolution.RequestedQualifiedModel())
 	}
 	return core.NewInvalidRequestError(message, nil).WithParam("input")
@@ -184,7 +186,7 @@ func (s *translatedInferenceService) readsImages(selector core.ModelSelector, pr
 	if !images.any {
 		return true
 	}
-	if images.links && strings.TrimSpace(providerType) == jevProviderType {
+	if images.links && (strings.TrimSpace(providerType) == jevProviderType || strings.TrimSpace(providerType) == primeIntellectProviderType) {
 		return false
 	}
 	// Azure's System One models (Microsoft-Decision-1) read text only, while
@@ -265,7 +267,25 @@ func (s *translatedInferenceService) decisionsUnsupportedReason(router core.Rout
 	if providerType == openRouterProviderType || providerType == geminiProviderType {
 		return s.systemOneUnsupportedReason(systemOneEvaluate, selector, providerType)
 	}
+	if providerType == primeIntellectProviderType {
+		return s.nonDecisionModelReason(selector)
+	}
 	return ""
+}
+
+// nonDecisionModelReason rejects models catalogued with a generation mode
+// (chat, embedding, etc.) on multi-surface providers such as Prime Intellect.
+// Unlisted models or utility decision models with no generation modes pass.
+func (s *translatedInferenceService) nonDecisionModelReason(selector core.ModelSelector) string {
+	catalog, ok := s.provider.(modelCatalog)
+	if !ok {
+		return ""
+	}
+	model, ok := catalog.LookupModel(selector.QualifiedModel())
+	if !ok || model == nil || model.Metadata == nil || len(model.Metadata.Modes) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("is a %s model, not a decision model", strings.Join(model.Metadata.Modes, "/"))
 }
 
 // decisionsEndpoint names the endpoint a Decisions request reaches on one
@@ -324,7 +344,7 @@ func decisionsUnsupportedModelError(requestID string, resolution *core.RequestMo
 		target += fmt.Sprintf(" (resolved to %q)", resolved)
 	}
 	return core.NewInvalidRequestError(fmt.Sprintf(
-		"model %s %s; use a decision model such as openai/gpt-6-luna, a jev model, one of OpenRouter's decision models, an Azure gpt-6-luna or Microsoft-Decision-1 deployment, or gemini-decision-1",
+		"model %s %s; use a decision model such as openai/gpt-6-luna, a jev model, one of OpenRouter's decision models, an Azure gpt-6-luna or Microsoft-Decision-1 deployment, gemini-decision-1, or a Prime Intellect decision model",
 		target, reason,
 	), nil).WithParam("model")
 }

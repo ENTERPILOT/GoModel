@@ -137,7 +137,7 @@ func TestDecisions_UnavailableWithoutDecisionsProvider(t *testing.T) {
 	require.NoError(t, handler.Decisions(c))
 
 	assert.Equal(t, http.StatusNotFound, rec.Code)
-	assert.Contains(t, rec.Body.String(), "openai, jev, openrouter, azure, or gemini provider")
+	assert.Contains(t, rec.Body.String(), "openai, jev, openrouter, azure, gemini, or primeintellect provider")
 	assert.Empty(t, provider.calls)
 }
 
@@ -750,4 +750,72 @@ func TestDecisions_RecordsOpenRoutersReportedCost(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Len(t, usageLogger.entries, 1)
 	assert.InDelta(t, 0.00003, usageLogger.entries[0].RawData["cost"], 1e-12)
+}
+
+func TestDecisions_PrimeIntellectRoutesDecisionModelsAndRejectsChatAndImageLinks(t *testing.T) {
+	provider := newScriptedDecisionsProvider(map[string]string{
+		"primeintellect/cloudflare/clef":            "primeintellect",
+		"primeintellect/typesafe-ai/jev":            "primeintellect",
+		"primeintellect/PrimeIntellect/INTELLECT-4": "primeintellect",
+	}, "primeintellect")
+	provider.catalog = map[string]core.Model{
+		"primeintellect/cloudflare/clef": {ID: "cloudflare/clef", Metadata: &core.ModelMetadata{
+			Categories:   []core.ModelCategory{core.CategoryUtility},
+			Capabilities: map[string]bool{"vision": true},
+		}},
+		"primeintellect/typesafe-ai/jev": {ID: "typesafe-ai/jev", Metadata: &core.ModelMetadata{
+			Categories:   []core.ModelCategory{core.CategoryUtility},
+			Capabilities: map[string]bool{"vision": false},
+		}},
+		"primeintellect/PrimeIntellect/INTELLECT-4": {ID: "PrimeIntellect/INTELLECT-4", Metadata: &core.ModelMetadata{
+			Modes:      []string{"chat"},
+			Categories: []core.ModelCategory{core.CategoryTextGeneration},
+		}},
+	}
+	handler := NewHandler(provider, nil, nil, nil)
+
+	// Decision model succeeds.
+	c, rec := echotest.Post(t, "/v1/decisions", decisionBody("primeintellect/cloudflare/clef"))
+	require.NoError(t, handler.Decisions(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	// Inline data URL image succeeds on vision decision model.
+	inlineImageBody := `{"model":"primeintellect/cloudflare/clef","input":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo="}]}],"questions":` + decisionQuestions + `}`
+	c, rec = echotest.Post(t, "/v1/decisions", inlineImageBody)
+	require.NoError(t, handler.Decisions(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	// Remote image link is rejected before upstream.
+	linkImageBody := `{"model":"primeintellect/cloudflare/clef","input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/a.png"}]}],"questions":` + decisionQuestions + `}`
+	c, rec = echotest.Post(t, "/v1/decisions", linkImageBody)
+	require.NoError(t, handler.Decisions(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "base64 data URL")
+
+	// Text-only decision model rejects images.
+	textOnlyImageBody := `{"model":"primeintellect/typesafe-ai/jev","input":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo="}]}],"questions":` + decisionQuestions + `}`
+	c, rec = echotest.Post(t, "/v1/decisions", textOnlyImageBody)
+	require.NoError(t, handler.Decisions(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "does not read images")
+
+	// A link to a text-only decision model is not told to send the image inline,
+	// which that model could not read either.
+	textOnlyLinkBody := `{"model":"primeintellect/typesafe-ai/jev","input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/a.png"}]}],"questions":` + decisionQuestions + `}`
+	c, rec = echotest.Post(t, "/v1/decisions", textOnlyLinkBody)
+	require.NoError(t, handler.Decisions(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "does not read images")
+	assert.NotContains(t, rec.Body.String(), "base64 data URL")
+
+	// Chat model on primeintellect is rejected.
+	c, rec = echotest.Post(t, "/v1/decisions", decisionBody("primeintellect/PrimeIntellect/INTELLECT-4"))
+	require.NoError(t, handler.Decisions(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "is a chat model, not a decision model")
+
+	assert.Equal(t, []string{
+		"primeintellect primeintellect cloudflare/clef",
+		"primeintellect primeintellect cloudflare/clef",
+	}, provider.calls)
 }

@@ -55,7 +55,7 @@ func (e *InternalDecisionsExecutor) Decide(ctx context.Context, body []byte) (an
 	s := e.service
 	router, ok := s.provider.(core.RoutableDecisions)
 	if !ok || len(router.DecisionsProviderTypes()) == 0 {
-		return nil, core.NewNotFoundError("decisions are available only when an openai, jev, openrouter, azure, or gemini provider is configured")
+		return nil, core.NewNotFoundError("decisions are available only when an openai, jev, openrouter, azure, gemini, or primeintellect provider is configured")
 	}
 	var req core.DecisionRequest
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -111,7 +111,7 @@ func (e *InternalDecisionsExecutor) Decide(ctx context.Context, body []byte) (an
 	if !s.readsImages(resolution.ResolvedSelector, resolution.ProviderType, images) {
 		promoted, ok := s.imageReadingFailover(ctx, router, workflow, images)
 		if !ok {
-			return nil, unreadableImagesError(resolution, images)
+			return nil, unreadableImagesError(resolution, images, s.readsImages(resolution.ResolvedSelector, resolution.ProviderType, decisionImages{any: true}))
 		}
 		workflow = promoted
 	}
